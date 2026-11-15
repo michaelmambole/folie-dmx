@@ -162,6 +162,8 @@ pub struct FolieApp {
     pub(crate) artnet: ArtNetSettings,
     /// Univers envoyés en Art-Net au dernier branchement des sorties.
     artnet_universes: BTreeSet<usize>,
+    /// Réponse aux ArtPoll, tant que l'Art-Net est actif : les consoles voient Folie.
+    pub(crate) artnet_poll: Option<folie_dmx::artnet::PollResponder>,
     /// Sortie sACN, envoyée en plus de `output`.
     pub(crate) sacn: SacnSettings,
     pub(crate) remote_settings: RemoteSettings,
@@ -243,6 +245,7 @@ impl FolieApp {
             usb_universe,
             artnet,
             artnet_universes: BTreeSet::from([0]),
+            artnet_poll: None,
             sacn,
             remote_settings,
             remote: None,
@@ -362,6 +365,7 @@ impl FolieApp {
                 }
             }
         }
+        self.update_poll_responder();
         if self.sacn.enabled {
             let destination = self.sacn.destination.trim();
             let target = if destination.is_empty() {
@@ -404,6 +408,35 @@ impl FolieApp {
             bindings.push(OutputBinding { universe, output: Box::new(output), guest: route.guest });
         }
         Ok(bindings)
+    }
+
+    /// Répond aux ArtPoll tant que l'Art-Net est actif, en annonçant les univers envoyés.
+    /// Le port 6454 peut être pris : l'Art-Net part quand même, seule l'annonce manque.
+    fn update_poll_responder(&mut self) {
+        if !self.artnet.enabled {
+            self.artnet_poll = None;
+            return;
+        }
+        let info = folie_dmx::artnet::PollInfo {
+            short_name: "Folie-DMX".into(),
+            long_name: format!("Folie-DMX {}", env!("CARGO_PKG_VERSION")),
+            port_addresses: self
+                .artnet_universes
+                .iter()
+                .map(|u| self.artnet.route(*u))
+                .filter(|r| r.enabled)
+                .map(|r| r.port_address)
+                .collect(),
+        };
+        match &self.artnet_poll {
+            Some(responder) => responder.set_info(info),
+            // Les tests n'écoutent pas le vrai port Art-Net de la machine.
+            None if cfg!(test) => {}
+            None => match folie_dmx::artnet::PollResponder::start(info) {
+                Ok(responder) => self.artnet_poll = Some(responder),
+                Err(err) => log::warn!("Art-Net : pas de réponse aux ArtPoll (port 6454) : {err}"),
+            },
+        }
     }
 
     /// Le patch utilise-t-il d'autres univers qu'au dernier branchement des sorties ?
@@ -3500,6 +3533,31 @@ mod tests {
         assert_eq!(names, ["virtuelle", "Art-Net 127.0.0.1 (0:0:0)"], "en plus de la sortie choisie");
         harness.get_by_role_and_label(Role::Button, "Art-Net"); // pastille de la barre du haut
         assert!(Storage::at(dir.path()).artnet().enabled, "gardé pour la prochaine fois");
+
+        // Une console cherche les nodes (ArtPoll) : Folie répond et dit qui l'a vue.
+        // (Dans les tests, le répondeur écoute un port libre plutôt que le 6454.)
+        let console = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        console.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let responder = folie_dmx::artnet::PollResponder::start_on(
+            "127.0.0.1:0".parse().unwrap(),
+            console.local_addr().unwrap().port(),
+            Default::default(),
+        )
+        .unwrap();
+        let listening = responder.local_addr();
+        harness.state_mut().artnet_poll = Some(responder);
+        harness.state_mut().artnet_changed(); // annonce les univers envoyés
+        harness.run_steps(2);
+        harness.get_by_label("aucune console ne l'a interrogée");
+        let mut poll = b"Art-Net\0".to_vec();
+        poll.extend_from_slice(&[0x00, 0x20, 0, 14, 0, 0]);
+        console.send_to(&poll, listening).unwrap();
+        let mut reply = [0u8; 300];
+        let (len, _) = console.recv_from(&mut reply).unwrap();
+        assert_eq!((len, &reply[26..36]), (239, &b"Folie-DMX\0"[..]));
+        assert_eq!((reply[173], reply[186]), (1, 0), "un port : l'univers 1, en 0:0:0");
+        settle(&mut harness);
+        harness.get_by_label("vue par 127.0.0.1 (il y a 0 s)");
 
         // Un projecteur patché sur l'univers 2 : l'Art-Net l'envoie aussi, en 0:0:1.
         harness.state_mut().fixtures_view.form.universe = 1;

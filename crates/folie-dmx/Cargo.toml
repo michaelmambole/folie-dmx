@@ -10,3 +10,4 @@ license.workspace = true
 serialport.workspace = true
 thiserror.workspace = true
 log.workspace = true
+socket2 = { version = "0.6", features = ["all"] }

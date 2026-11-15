@@ -676,6 +676,9 @@ impl FolieApp {
                 let label = ui.label(egui::RichText::new("Destination").color(theme::MUTED));
                 deferred_text(ui, "artnet-destination", &mut artnet.destination, "", label.id)
                     .on_hover_text("Adresse d'un node ou d'une console, ou de diffusion : 255.255.255.255, 2.255.255.255…");
+                if artnet.enabled {
+                    poll_status(ui, self.artnet_poll.as_ref());
+                }
             });
             artnet_routes(ui, &mut artnet, &universes);
             ui.add_space(4.0);
@@ -728,6 +731,24 @@ fn deferred_text(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug
         ui.data_mut(|d| d.insert_temp(id, text));
     }
     edit
+}
+
+/// Une console a-t-elle interrogé le réseau (ArtPoll) ? Elle voit alors Folie.
+fn poll_status(ui: &mut egui::Ui, responder: Option<&folie_dmx::artnet::PollResponder>) {
+    let (text, color, help) = match responder.map(|r| r.last_poll()) {
+        None => (
+            "pas d'annonce".to_string(),
+            theme::MUTED,
+            "Le port Art-Net 6454 est pris par un autre logiciel : l'Art-Net part quand même, mais les consoles ne voient pas Folie dans leur liste",
+        ),
+        Some(None) => ("aucune console ne l'a interrogée".to_string(), theme::MUTED, "Folie répond aux ArtPoll : une console qui cherche les nodes la verra"),
+        Some(Some(poll)) => {
+            let seconds = poll.at.elapsed().as_secs();
+            let color = if seconds < 10 { theme::GO } else { theme::MUTED };
+            (format!("vue par {} (il y a {seconds} s)", poll.from), color, "Dernière console qui a cherché les nodes Art-Net ; Folie lui a répondu")
+        }
+    };
+    ui.label(egui::RichText::new(text).size(11.5).color(color)).on_hover_text(help);
 }
 
 /// Une ligne par univers du patch : envoyé ou non, adresse Art-Net, destination propre.

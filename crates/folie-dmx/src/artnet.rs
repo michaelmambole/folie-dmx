@@ -1,7 +1,12 @@
 //! Sortie Art-Net : chaque trame part en paquet ArtDmx (UDP, port 6454) vers un node,
-//! une adresse de diffusion ou un visualiseur.
+//! une adresse de diffusion ou un visualiseur. Folie répond aussi aux ArtPoll, pour
+//! qu'une console (une grandMA2…) la voie dans sa liste de nodes.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use crate::{CHANNELS_PER_UNIVERSE, DmxOutput, OutputError, Universe};
 
@@ -14,6 +19,8 @@ pub const MAX_UNIVERSE: u16 = 0x7FFF;
 
 const ID: &[u8; 8] = b"Art-Net\0";
 const OP_DMX: u16 = 0x5000;
+const OP_POLL: u16 = 0x2000;
+const OP_POLL_REPLY: u16 = 0x2100;
 const PROTOCOL_VERSION: u16 = 14;
 
 /// Net (0 à 127), sous-réseau (0 à 15) et univers (0 à 15) d'une adresse de port.
@@ -82,6 +89,178 @@ impl DmxOutput for ArtNet {
     }
 }
 
+/// Ce que Folie annonce en réponse aux ArtPoll.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PollInfo {
+    /// Nom court (17 caractères au plus).
+    pub short_name: String,
+    /// Nom long (63 caractères au plus).
+    pub long_name: String,
+    /// Adresses de port où Folie envoie du DMX, une par univers.
+    pub port_addresses: Vec<u16>,
+}
+
+/// Le paquet est-il un ArtPoll ?
+pub fn is_poll(packet: &[u8]) -> bool {
+    packet.len() >= 12 && &packet[..8] == ID && u16::from_le_bytes([packet[8], packet[9]]) == OP_POLL
+}
+
+fn put_text(field: &mut [u8], text: &str) {
+    // Toujours terminé par un zéro.
+    let bytes = text.as_bytes();
+    let n = bytes.len().min(field.len() - 1);
+    field[..n].copy_from_slice(&bytes[..n]);
+}
+
+/// Paquet ArtPollReply (Art-Net 4, 239 octets) pour un port : Folie y est une source
+/// (« console ») qui envoie du DMX sur `port_address`. `None` : aucun univers envoyé.
+/// `bind_index` numérote les réponses d'une même machine, à partir de 1.
+pub fn poll_reply(ip: Ipv4Addr, info: &PollInfo, port_address: Option<u16>, bind_index: u8, count: u64) -> Vec<u8> {
+    let mut p = vec![0u8; 239];
+    p[..8].copy_from_slice(ID);
+    p[8..10].copy_from_slice(&OP_POLL_REPLY.to_le_bytes());
+    p[10..14].copy_from_slice(&ip.octets());
+    p[14..16].copy_from_slice(&PORT.to_le_bytes());
+    p[16..18].copy_from_slice(&[0, 4]); // version du micrologiciel : informative
+    p[20..22].copy_from_slice(&[0x00, 0xFF]); // OEM inconnu
+    p[23] = 0xD0; // voyants normaux, adresses réglées sur place (pas par le réseau)
+    put_text(&mut p[26..44], &info.short_name);
+    put_text(&mut p[44..108], &info.long_name);
+    put_text(&mut p[108..172], &format!("#0001 [{:04}] Folie-DMX en marche", count % 10_000));
+    if let Some(address) = port_address {
+        let (net, subnet, universe) = split_universe(address);
+        p[18] = net;
+        p[19] = subnet;
+        p[173] = 1; // un port
+        p[174] = 0x40; // il envoie du DMX sur le réseau Art-Net
+        p[178] = 0x80; // et des données passent
+        p[186] = universe; // SwIn
+    }
+    p[200] = 0x01; // StController : une console, pas un node
+    p[207..211].copy_from_slice(&ip.octets());
+    p[211] = bind_index;
+    p[212] = 0x08; // adresses de port sur 15 bits
+    p
+}
+
+/// Adresse locale qui joint `peer` : celle à annoncer dans la réponse.
+fn local_ip_towards(peer: IpAddr) -> Ipv4Addr {
+    let found = UdpSocket::bind(("0.0.0.0", 0))
+        .and_then(|s| s.connect((peer, PORT)).and_then(|_| s.local_addr()))
+        .map(|a| a.ip());
+    match found {
+        Ok(IpAddr::V4(ip)) if !ip.is_unspecified() => ip,
+        _ => Ipv4Addr::LOCALHOST,
+    }
+}
+
+/// Dernier ArtPoll reçu : qui, et quand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastPoll {
+    pub from: IpAddr,
+    pub at: Instant,
+}
+
+/// Écoute le port Art-Net et répond aux ArtPoll, dans son propre fil.
+/// S'arrête quand on le lâche.
+pub struct PollResponder {
+    local: SocketAddr,
+    info: Arc<Mutex<PollInfo>>,
+    last: Arc<Mutex<Option<LastPoll>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl PollResponder {
+    /// Écoute le port 6454 de toutes les interfaces, partagé avec les autres logiciels
+    /// Art-Net de la machine quand le système le permet.
+    pub fn start(info: PollInfo) -> Result<Self, OutputError> {
+        Self::start_on(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), PORT), PORT, info)
+    }
+
+    /// Comme [`PollResponder::start`], sur une adresse choisie, en répondant vers
+    /// `reply_port` (6454 sur un vrai réseau ; autre chose dans les tests).
+    pub fn start_on(bind: SocketAddr, reply_port: u16, info: PollInfo) -> Result<Self, OutputError> {
+        use socket2::{Domain, Protocol, Socket, Type};
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_reuse_address(true)?;
+        #[cfg(unix)]
+        socket.set_reuse_port(true)?;
+        socket.set_broadcast(true)?;
+        socket.bind(&bind.into())?;
+        let socket: UdpSocket = socket.into();
+        let local = socket.local_addr()?;
+        // Pour vérifier régulièrement s'il faut s'arrêter.
+        socket.set_read_timeout(Some(Duration::from_millis(200)))?;
+        let info = Arc::new(Mutex::new(info));
+        let last = Arc::new(Mutex::new(None));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (info, last, stop) = (info.clone(), last.clone(), stop.clone());
+            std::thread::Builder::new()
+                .name("folie-artpoll".into())
+                .spawn(move || listen(socket, reply_port, &info, &last, &stop))?
+        };
+        Ok(Self { local, info, last, stop, thread: Some(thread) })
+    }
+
+    /// Adresse d'écoute.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local
+    }
+
+    pub fn set_info(&self, info: PollInfo) {
+        *self.info.lock().unwrap() = info;
+    }
+
+    /// Dernière console qui a interrogé le réseau.
+    pub fn last_poll(&self) -> Option<LastPoll> {
+        *self.last.lock().unwrap()
+    }
+}
+
+impl Drop for PollResponder {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn listen(socket: UdpSocket, reply_port: u16, info: &Mutex<PollInfo>, last: &Mutex<Option<LastPoll>>, stop: &AtomicBool) {
+    let mut buffer = [0u8; 1024];
+    let mut count = 0u64;
+    while !stop.load(Ordering::Relaxed) {
+        let (len, from) = match socket.recv_from(&mut buffer) {
+            Ok(received) => received,
+            Err(err) if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(err) => {
+                log::warn!("Art-Net : écoute interrompue : {err}");
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+        };
+        if !is_poll(&buffer[..len]) {
+            continue;
+        }
+        count += 1;
+        *last.lock().unwrap() = Some(LastPoll { from: from.ip(), at: Instant::now() });
+        let info = info.lock().unwrap().clone();
+        let ip = local_ip_towards(from.ip());
+        // Une réponse par univers envoyé (Art-Net 4) ; au moins une, pour être vue.
+        let ports: Vec<Option<u16>> =
+            if info.port_addresses.is_empty() { vec![None] } else { info.port_addresses.iter().copied().map(Some).collect() };
+        let target = SocketAddr::new(from.ip(), reply_port);
+        for (i, port) in ports.into_iter().enumerate() {
+            let reply = poll_reply(ip, &info, port, (i + 1).min(255) as u8, count);
+            if let Err(err) = socket.send_to(&reply, target) {
+                log::warn!("Art-Net : réponse à {target} impossible : {err}");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -121,5 +300,54 @@ mod tests {
         assert_eq!((buffer[12], buffer[14], buffer[18 + 2]), (1, 5, 128));
         listener.recv_from(&mut buffer).unwrap();
         assert_eq!(buffer[12], 2, "la séquence avance à chaque trame");
+    }
+
+    #[test]
+    fn poll_reply_layout() {
+        let info = PollInfo { short_name: "Folie-DMX".into(), long_name: "Folie-DMX 0.4".into(), port_addresses: vec![0x0123] };
+        let p = poll_reply(Ipv4Addr::new(2, 0, 0, 10), &info, Some(0x0123), 2, 7);
+        assert_eq!(p.len(), 239);
+        assert_eq!(&p[..8], b"Art-Net\0");
+        assert_eq!(&p[8..10], &[0x00, 0x21], "OpPollReply, petit-boutiste");
+        assert_eq!(&p[10..14], &[2, 0, 0, 10]);
+        assert_eq!(&p[14..16], &[0x36, 0x19], "port 6454");
+        assert_eq!((p[18], p[19], p[186]), (1, 2, 3), "net 1, sous-réseau 2, univers 3");
+        assert_eq!((p[173], p[174]), (1, 0x40), "un port, qui envoie sur le réseau");
+        assert_eq!(&p[26..36], b"Folie-DMX\0");
+        assert_eq!(&p[44..58], b"Folie-DMX 0.4\0");
+        assert!(p[108..172].starts_with(b"#0001 [0007]"));
+        assert_eq!((p[200], p[211], p[212]), (0x01, 2, 0x08), "console, réponse n° 2, adresses 15 bits");
+        let none = poll_reply(Ipv4Addr::LOCALHOST, &info, None, 1, 1);
+        assert_eq!(none[173], 0, "aucun port");
+    }
+
+    #[test]
+    fn answers_art_polls() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        console.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let info = PollInfo { short_name: "Folie".into(), long_name: "Folie-DMX".into(), port_addresses: vec![0, 1] };
+        let responder = PollResponder::start_on("127.0.0.1:0".parse().unwrap(), console.local_addr().unwrap().port(), info)
+            .unwrap();
+        assert_eq!(responder.last_poll(), None);
+        // Le port d'écoute réel du répondeur.
+        let listening = responder.local_addr();
+        // Un ArtDmx est ignoré ; un ArtPoll reçoit une réponse par univers.
+        console.send_to(&dmx_packet(&Universe::new(), 0, 1), listening).unwrap();
+        let mut poll = Vec::from(&ID[..]);
+        poll.extend_from_slice(&OP_POLL.to_le_bytes());
+        poll.extend_from_slice(&[0, 14, 0, 0]);
+        console.send_to(&poll, listening).unwrap();
+        let mut buffer = [0u8; 600];
+        let mut universes = Vec::new();
+        for _ in 0..2 {
+            let (len, _) = console.recv_from(&mut buffer).unwrap();
+            assert_eq!(len, 239);
+            assert_eq!(&buffer[8..10], &[0x00, 0x21]);
+            assert_eq!(&buffer[10..14], &[127, 0, 0, 1], "adresse locale annoncée");
+            universes.push((buffer[211], buffer[186]));
+        }
+        assert_eq!(universes, [(1, 0), (2, 1)]);
+        assert_eq!(responder.last_poll().map(|p| p.from), Some(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        drop(responder); // s'arrête sans bloquer
     }
 }
