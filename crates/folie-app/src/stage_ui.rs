@@ -269,7 +269,7 @@ pub fn stage_window(ui: &mut egui::Ui, console: &mut Console, snapshot: &Snapsho
         ui.label(egui::RichText::new(hint).size(11.5).color(theme::MUTED));
     });
 
-    let fixtures: Vec<PatchedFixture> = console.show.patch.fixtures().iter().filter(|f| f.universe == 0).cloned().collect();
+    let fixtures: Vec<PatchedFixture> = console.show.patch.fixtures().to_vec();
     let places: BTreeMap<FixtureId, StagePlace> = fixtures
         .iter()
         .zip(auto_positions(fixtures.len()))

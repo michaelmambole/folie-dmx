@@ -53,20 +53,69 @@ struct Settings {
     sound_preview_pair: u32,
 }
 
-/// Réglages de la sortie Art-Net.
+/// Réglages de la sortie Art-Net : chaque univers utilisé par le patch part sur sa
+/// propre adresse de port.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtNetSettings {
     pub enabled: bool,
-    /// Adresse d'un node ou de diffusion.
+    /// Adresse d'un node ou de diffusion, pour les univers qui n'en ont pas d'autre.
     pub destination: String,
-    /// Adresse de port Art-Net (net, sous-réseau, univers sur 15 bits).
-    pub universe: u16,
+    /// Réglages par univers de Folie (en base 0) ; un univers absent suit [`ArtNetRoute::default_for`].
+    pub routes: BTreeMap<usize, ArtNetRoute>,
+    /// Ancien réglage (une seule sortie) : l'adresse de port de l'univers 1, reprise à la lecture.
+    #[serde(rename = "universe", skip_serializing)]
+    legacy_universe: Option<u16>,
 }
 
 impl Default for ArtNetSettings {
     fn default() -> Self {
-        Self { enabled: false, destination: folie_dmx::artnet::BROADCAST.to_string(), universe: 0 }
+        Self {
+            enabled: false,
+            destination: folie_dmx::artnet::BROADCAST.to_string(),
+            routes: BTreeMap::new(),
+            legacy_universe: None,
+        }
+    }
+}
+
+impl ArtNetSettings {
+    /// Réglage d'un univers de Folie (base 0).
+    pub fn route(&self, universe: usize) -> ArtNetRoute {
+        self.routes.get(&universe).cloned().unwrap_or_else(|| ArtNetRoute::default_for(universe))
+    }
+
+    /// Reprend l'ancien réglage à une seule sortie.
+    fn migrate(mut self) -> Self {
+        if let Some(port_address) = self.legacy_universe.take() {
+            self.routes.entry(0).or_insert(ArtNetRoute { port_address, ..ArtNetRoute::default_for(0) });
+        }
+        self
+    }
+}
+
+/// Envoi Art-Net d'un univers de Folie.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtNetRoute {
+    pub enabled: bool,
+    /// Adresse de port Art-Net (net, sous-réseau, univers sur 15 bits).
+    pub port_address: u16,
+    /// Vide : la destination commune.
+    pub destination: String,
+}
+
+impl Default for ArtNetRoute {
+    fn default() -> Self {
+        Self::default_for(0)
+    }
+}
+
+impl ArtNetRoute {
+    /// Comme la grandMA2 : l'univers 1 part en 0:0:0, l'univers 2 en 0:0:1…
+    pub fn default_for(universe: usize) -> Self {
+        let port_address = (universe as u16).min(folie_dmx::artnet::MAX_UNIVERSE);
+        Self { enabled: true, port_address, destination: String::new() }
     }
 }
 
@@ -230,7 +279,7 @@ impl Storage {
     }
 
     pub fn artnet(&self) -> ArtNetSettings {
-        self.settings().artnet
+        self.settings().artnet.migrate()
     }
 
     pub fn set_artnet(&self, artnet: &ArtNetSettings) {
@@ -331,5 +380,33 @@ impl Storage {
             log::warn!("sauvegarde automatique non supprimée : {err}");
         }
         self.update_settings(|s| s.autosave_of = None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artnet_routes_and_old_settings() {
+        let settings = ArtNetSettings::default();
+        assert_eq!(settings.route(0).port_address, 0, "univers 1 : 0:0:0, comme la grandMA2");
+        assert_eq!(settings.route(1).port_address, 1);
+        assert!(settings.route(5).enabled);
+
+        // Réglage d'avant le multi-univers : l'univers 1 partait sur l'adresse 5.
+        let dir = tempfile::tempdir().unwrap();
+        let old = r#"{"artnet": {"enabled": true, "destination": "2.0.0.10", "universe": 5}}"#;
+        std::fs::write(dir.path().join(SETTINGS_FILE), old).unwrap();
+        let storage = Storage::at(dir.path());
+        let artnet = storage.artnet();
+        assert!(artnet.enabled);
+        assert_eq!(artnet.route(0).port_address, 5);
+        assert_eq!(artnet.route(1).port_address, 1);
+        storage.set_artnet(&artnet);
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+        assert!(written["artnet"].get("universe").is_none(), "l'ancien champ n'est plus écrit");
+        assert_eq!(storage.artnet(), artnet);
     }
 }

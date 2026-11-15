@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,11 @@ enum OutputChoice {
 
 /// Sortie choisie au lancement : la première interface FTDI détectée (très probablement
 /// une Enttec), sinon la sortie virtuelle.
+/// Univers utilisés par le patch, l'univers 1 toujours compris (canaux forcés à la main).
+pub(crate) fn used_universes(patch: &Patch) -> BTreeSet<usize> {
+    std::iter::once(0).chain(patch.fixtures().iter().map(|f| f.universe)).collect()
+}
+
 fn startup_output(ports: &[PortCandidate]) -> OutputChoice {
     ports.iter().find(|p| p.is_ftdi).map_or(OutputChoice::Virtual, |p| OutputChoice::Port(p.path.clone()))
 }
@@ -107,8 +113,13 @@ fn library_dir() -> PathBuf {
 
 /// Pour chaque canal de l'univers 1 : « Fixture N (nom) — paramètre », s'il est patché.
 fn channel_labels(patch: &Patch) -> Vec<Option<String>> {
+    universe_labels(patch, 0)
+}
+
+/// Nom de chaque canal d'un univers (base 0) : fixture et paramètre.
+pub(crate) fn universe_labels(patch: &Patch, universe: usize) -> Vec<Option<String>> {
     let mut labels = vec![None; CHANNELS_PER_UNIVERSE];
-    for f in patch.fixtures().iter().filter(|f| f.universe == 0) {
+    for f in patch.fixtures().iter().filter(|f| f.universe == universe) {
         for parameter in &f.mode().parameters {
             for (level, offset) in parameter.offsets.iter().enumerate() {
                 let suffix = if level == 0 { "" } else { " (fin)" };
@@ -147,6 +158,8 @@ pub struct FolieApp {
     output: OutputChoice,
     /// Sortie Art-Net, envoyée en plus de `output`.
     pub(crate) artnet: ArtNetSettings,
+    /// Univers envoyés en Art-Net au dernier branchement des sorties.
+    artnet_universes: BTreeSet<usize>,
     /// Sortie sACN, envoyée en plus de `output`.
     pub(crate) sacn: SacnSettings,
     pub(crate) remote_settings: RemoteSettings,
@@ -178,6 +191,8 @@ pub struct FolieApp {
     error: Option<String>,
     display: DisplayMode,
     fader_page: usize,
+    /// Univers montré par la grille et les faders de la fenêtre Sortie DMX (base 0).
+    monitor_universe: usize,
     selected: Option<u16>,
     rate: RateMeter,
 }
@@ -221,6 +236,7 @@ impl FolieApp {
             ports: Vec::new(),
             output: OutputChoice::Virtual,
             artnet,
+            artnet_universes: BTreeSet::from([0]),
             sacn,
             remote_settings,
             remote: None,
@@ -252,6 +268,7 @@ impl FolieApp {
             error: None,
             display: DisplayMode::Percent,
             fader_page: 0,
+            monitor_universe: 0,
             selected: None,
             rate: RateMeter { since: Instant::now(), frame: 0, hz: 0.0 },
         };
@@ -328,16 +345,10 @@ impl FolieApp {
         };
         let mut outputs = vec![OutputBinding { universe: 0, output: primary }];
         self.error = None;
+        self.artnet_universes = used_universes(&self.console.show.patch);
         if self.artnet.enabled {
-            let opened = self
-                .artnet
-                .destination
-                .trim()
-                .parse::<std::net::IpAddr>()
-                .map_err(|_| format!("Art-Net : adresse « {} » illisible", self.artnet.destination))
-                .and_then(|ip| ArtNet::open(ip, self.artnet.universe).map_err(|err| format!("Art-Net : {err}")));
-            match opened {
-                Ok(artnet) => outputs.push(OutputBinding { universe: 0, output: Box::new(artnet) }),
+            match self.open_artnet() {
+                Ok(bindings) => outputs.extend(bindings),
                 Err(err) => {
                     self.artnet.enabled = false;
                     self.error = Some(err);
@@ -366,6 +377,33 @@ impl FolieApp {
         self.output = choice;
         self.file.storage.set_artnet(&self.artnet);
         self.file.storage.set_sacn(&self.sacn);
+    }
+
+    /// Une sortie Art-Net par univers utilisé, vers sa destination (ou la destination commune).
+    /// Une adresse illisible n'ouvre rien du tout.
+    fn open_artnet(&self) -> Result<Vec<OutputBinding>, String> {
+        let mut bindings = Vec::new();
+        for &universe in &self.artnet_universes {
+            let route = self.artnet.route(universe);
+            if !route.enabled {
+                continue;
+            }
+            let destination = if route.destination.trim().is_empty() { &self.artnet.destination } else { &route.destination };
+            let ip = destination.trim().parse::<std::net::IpAddr>().map_err(|_| {
+                format!("Art-Net : adresse « {destination} » illisible (univers {})", universe + 1)
+            })?;
+            let output = ArtNet::open(ip, route.port_address).map_err(|err| format!("Art-Net : {err}"))?;
+            bindings.push(OutputBinding { universe, output: Box::new(output) });
+        }
+        Ok(bindings)
+    }
+
+    /// Le patch utilise-t-il d'autres univers qu'au dernier branchement des sorties ?
+    /// Alors l'Art-Net est rebranché, pour que chaque univers parte.
+    fn follow_patch_universes(&mut self) {
+        if self.artnet.enabled && used_universes(&self.console.show.patch) != self.artnet_universes {
+            self.artnet_changed();
+        }
     }
 
     /// Les réglages Art-Net ou sACN ont changé : on reconstruit les sorties.
@@ -402,7 +440,9 @@ impl FolieApp {
                 self.remote_button(ui);
                 // L'Art-Net part en plus de la sortie choisie ; il se règle dans la fenêtre Sortie DMX.
                 if self.artnet.enabled {
-                    let help = format!("Art-Net vers {}, univers {} : réglages dans la fenêtre Sortie DMX", self.artnet.destination, self.artnet.universe);
+                    let count = self.artnet_universes.iter().filter(|u| self.artnet.route(**u).enabled).count();
+                    let plural = if count > 1 { "s" } else { "" };
+                    let help = format!("Art-Net vers {}, {count} univers envoyé{plural} : réglages dans la fenêtre Sortie DMX", self.artnet.destination);
                     if theme::status_chip(ui, "Art-Net", Some(theme::GO)).on_hover_text(help).clicked() {
                         self.windows.open(crate::workspace::WindowKind::Output);
                     }
@@ -577,6 +617,7 @@ impl eframe::App for FolieApp {
             self.command_line.feedback = Some((true, format!("{name} reconnectée")));
         }
         self.rate.update(self.snapshot.frame);
+        self.follow_patch_universes();
         // Les macros en cours avancent à chaque image (leurs « Wait » comptent ici).
         for result in self.console.tick_macros(Instant::now()) {
             if self.command_line.report(result) {
@@ -1096,8 +1137,8 @@ mod tests {
         type_address(&mut harness, "1.020");
         harness.get_by_label("Impossible : chevauche la fixture 3");
         assert_eq!(harness.state().console.show.patch.get(FixtureId(2)).unwrap().address, 15);
-        type_address(&mut harness, "2.001");
-        harness.get_by_label("Un seul univers pour l'instant : 1.xxx");
+        type_address(&mut harness, "99.001");
+        harness.get_by_label("Univers 99 : de 1 à 64");
 
         // Adresse libre : la fixture garde son numéro et ses valeurs, qui sortent à la nouvelle adresse.
         type_address(&mut harness, "201");
@@ -1138,6 +1179,18 @@ mod tests {
         settle(&mut harness);
         assert!(harness.state().console.show.patch.get(FixtureId(1)).is_none());
         assert!(harness.query_by_label("1 · Rush MH 6 Wash 1 · 1.401–414").is_none());
+
+        // Univers 2 : la fixture y sort, avec ses valeurs, et le patch montre sa carte.
+        command(&mut harness, "Fixture 2");
+        harness.get_by_label("Changer l'adresse…").click();
+        harness.run_steps(2);
+        type_address(&mut harness, "2.001");
+        harness.get_by_label("Fixture 2 déplacée en 2.001");
+        harness.get_by_label("2 · Rush MH 6 Wash 2 · 2.001–014");
+        harness.get_by_label("2 · Rush MH 6 Wash 2 : 2.001–014"); // carte de l'univers 2
+        let snapshot = &harness.state().snapshot;
+        assert_eq!(snapshot.output.len(), 2, "le moteur a ajouté l'univers 2");
+        assert_eq!((snapshot.output[1].get(2), snapshot.output[0].get(202)), (Ok(128), Ok(0)));
     }
 
     #[test]
@@ -3418,7 +3471,7 @@ mod tests {
             preset_family: None,
         });
         let mut harness = harness_with(Storage::at(dir.path()), workspace, egui::vec2(2000.0, 1600.0));
-        assert!(harness.query_by_label("Art-Net").is_none(), "pas de pastille tant qu'il est inactif");
+        assert!(harness.query_by_role_and_label(Role::Button, "Art-Net").is_none(), "pas de pastille tant qu'il est inactif");
 
         // Destination : ce Mac, puis Actif.
         harness.get_by_role_and_label(Role::TextInput, "Destination").focus();
@@ -3435,12 +3488,36 @@ mod tests {
         assert!(harness.state().artnet.enabled);
         let names = harness.state().snapshot.output_names.clone();
         assert_eq!(names, ["virtuelle", "Art-Net 127.0.0.1 (0:0:0)"], "en plus de la sortie choisie");
-        harness.get_by_label("Art-Net"); // pastille de la barre du haut
+        harness.get_by_role_and_label(Role::Button, "Art-Net"); // pastille de la barre du haut
         assert!(Storage::at(dir.path()).artnet().enabled, "gardé pour la prochaine fois");
+
+        // Un projecteur patché sur l'univers 2 : l'Art-Net l'envoie aussi, en 0:0:1.
+        harness.state_mut().fixtures_view.form.universe = 1;
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 1);
+        settle(&mut harness);
+        let names = harness.state().snapshot.output_names.clone();
+        assert_eq!(names, ["virtuelle", "Art-Net 127.0.0.1 (0:0:0)", "Art-Net 127.0.0.1 (0:0:1)"]);
+        harness.get_by_role_and_label(Role::CheckBox, "Univers 2");
+
+        // L'univers 2 vers une autre console, sur l'Art-Net 5 ; l'univers 1 n'est plus envoyé.
+        let route = crate::storage::ArtNetRoute { port_address: 5, destination: "127.0.0.2".into(), enabled: true };
+        harness.state_mut().artnet.routes.insert(1, route);
+        harness.state_mut().artnet_changed();
+        harness.get_by_role_and_label(Role::CheckBox, "Univers 1").click();
+        settle(&mut harness);
+        let names = harness.state().snapshot.output_names.clone();
+        assert_eq!(names, ["virtuelle", "Art-Net 127.0.0.2 (0:0:5)"]);
+        assert_eq!(Storage::at(dir.path()).artnet().route(1).port_address, 5, "gardé pour la prochaine fois");
+        // Grille et faders : l'univers 2 se choisit au-dessus de la grille.
+        harness.get_by_role_and_label(Role::Button, "Univers 2").click();
+        settle(&mut harness);
+        assert_eq!(harness.state().monitor_universe, 1);
         if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
             let path = std::path::Path::new(&dir).join("artnet.png");
             harness.render().expect("rendu").save(&path).expect("écriture de l'image");
         }
+        harness.get_by_role_and_label(Role::CheckBox, "Univers 1").click();
+        settle(&mut harness);
 
         // Une adresse illisible : l'Art-Net se coupe et le dit.
         harness.state_mut().artnet.destination = "pas une adresse".into();
@@ -3448,7 +3525,7 @@ mod tests {
         settle(&mut harness);
         assert!(!harness.state().artnet.enabled);
         assert_eq!(harness.state().snapshot.output_names, ["virtuelle"]);
-        harness.get_by_label("Art-Net : adresse « pas une adresse » illisible");
+        harness.get_by_label("Art-Net : adresse « pas une adresse » illisible (univers 1)");
 
         // sACN, univers 1 en multicast, en plus de la sortie virtuelle.
         harness.get_all_by_label("Actif").nth(1).unwrap().click();

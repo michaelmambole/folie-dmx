@@ -24,6 +24,8 @@ pub(crate) struct AddForm {
     pub(crate) quantity: u32,
     pub(crate) first_id: u32,
     pub(crate) auto_address: bool,
+    /// Univers en base 0.
+    pub(crate) universe: usize,
     pub(crate) address: u16,
 }
 
@@ -60,6 +62,7 @@ impl FixturesView {
                 quantity: 1,
                 first_id: 1,
                 auto_address: true,
+                universe: 0,
                 address: 1,
             },
             form_open: true,
@@ -312,21 +315,26 @@ impl FixturesView {
             let label = ui.label(muted("Fixture n°"));
             ui.add(egui::DragValue::new(&mut form.first_id).range(1..=99_999)).labelled_by(label.id);
             ui.add_space(6.0);
+            let label = ui.label(muted("Univers"));
+            let mut universe = form.universe + 1;
+            ui.add(egui::DragValue::new(&mut universe).range(1..=folie_engine::MAX_UNIVERSES)).labelled_by(label.id);
+            form.universe = universe - 1;
+            ui.add_space(6.0);
             let address_label = ui.label(muted("Adresse"));
             ui.checkbox(&mut form.auto_address, "auto");
             if form.auto_address {
                 let needed = footprint.saturating_mul(form.quantity as u16);
-                match patch.next_free_address(0, needed) {
+                match patch.next_free_address(form.universe, needed) {
                     Some(address) => {
                         form.address = address;
-                        ui.monospace(format!("1.{address:03}"));
+                        ui.monospace(format!("{universe}.{address:03}"));
                     }
                     None => {
                         ui.colored_label(theme::DANGER, "pas assez de place");
                     }
                 }
             } else {
-                ui.label("1.");
+                ui.label(format!("{universe}."));
                 ui.add(egui::DragValue::new(&mut form.address).range(1..=512)).labelled_by(address_label.id);
             }
         });
@@ -384,7 +392,7 @@ impl FixturesView {
                 name: format!("{} {}", fixture_type.name, id),
                 fixture_type: fixture_type.clone(),
                 mode: form.mode,
-                universe: 0,
+                universe: form.universe,
                 address: address.min(u16::MAX as u32) as u16,
             };
             candidate.add(fixture).map_err(|e| format!("Fixture {id} : {e}"))?;
@@ -770,10 +778,10 @@ fn parse_address(text: &str) -> Result<(usize, u16), String> {
         None => (1, text),
     };
     let address = address.trim().parse::<u16>().ok().filter(|a| (1..=512).contains(a)).ok_or_else(invalid)?;
-    if universe != 1 {
-        return Err("Un seul univers pour l'instant : 1.xxx".into());
+    if !(1..=folie_engine::MAX_UNIVERSES).contains(&universe) {
+        return Err(format!("Univers {universe} : de 1 à {}", folie_engine::MAX_UNIVERSES));
     }
-    Ok((0, address))
+    Ok((universe - 1, address))
 }
 
 /// Colonnes du tableau du patch ; le nom et le type se partagent ce qui reste.
@@ -846,14 +854,29 @@ fn patch_row(ui: &mut egui::Ui, f: &PatchedFixture, selected: bool, (name, type_
     response.on_hover_text("Clic : sélectionner · clic droit : changer l'adresse")
 }
 
-/// Carte de l'univers 1 : chaque fixture occupe sa plage d'adresses, la sélection
-/// en jaune. Clic : sélectionne la fixture (Cmd-clic : ajoute ou retire).
+/// Carte de chaque univers utilisé : chaque fixture occupe sa plage d'adresses, la
+/// sélection en jaune. Clic : sélectionne la fixture (Cmd-clic : ajoute ou retire).
 fn universe_map(ui: &mut egui::Ui, console: &mut Console) {
+    let mut clicked = None;
+    for universe in crate::app::used_universes(&console.show.patch) {
+        if let Some(id) = one_universe_map(ui, console, universe) {
+            clicked = Some(id);
+        }
+    }
+    if let Some(id) = clicked {
+        let mode = if ui.input(|i| i.modifiers.command) { SelectMode::Toggle } else { SelectMode::Replace };
+        console.select([Target::whole(id)], mode);
+    }
+}
+
+fn one_universe_map(ui: &mut egui::Ui, console: &Console, universe: usize) -> Option<FixtureId> {
     let patch = &console.show.patch;
-    let used: u32 = patch.fixtures().iter().filter(|f| f.universe == 0).map(|f| f.mode().footprint as u32).sum();
+    let fixtures: Vec<&PatchedFixture> = patch.fixtures().iter().filter(|f| f.universe == universe).collect();
+    let used: u32 = fixtures.iter().map(|f| f.mode().footprint as u32).sum();
+    let number = universe + 1;
     ui.horizontal(|ui| {
-        theme::section(ui, "Univers 1");
-        let count = patch.fixtures().len();
+        theme::section(ui, &format!("Univers {number}"));
+        let count = fixtures.len();
         let text = format!("{used} / 512 canaux · {count} fixture{}", if count > 1 { "s" } else { "" });
         ui.label(RichText::new(text).size(11.5).color(theme::MUTED));
     });
@@ -861,7 +884,7 @@ fn universe_map(ui: &mut egui::Ui, console: &mut Console) {
     ui.painter().rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
     let x = |channel: u32| rect.left() + rect.width() * channel as f32 / 512.0;
     let mut clicked = None;
-    for f in patch.fixtures().iter().filter(|f| f.universe == 0) {
+    for f in fixtures {
         let start = f.address as u32 - 1;
         let end = start + f.mode().footprint as u32;
         let segment = egui::Rect::from_x_y_ranges(x(start)..=(x(end) - 1.0).max(x(start) + 1.0), rect.y_range());
@@ -876,16 +899,13 @@ fn universe_map(ui: &mut egui::Ui, console: &mut Console) {
         };
         ui.painter().rect_filled(segment, 2.0, color);
         let last = f.address + f.mode().footprint - 1;
-        let text = format!("{} · {} : 1.{:03}–{last:03}", f.id, f.name, f.address);
+        let text = format!("{} · {} : {number}.{:03}–{last:03}", f.id, f.name, f.address);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
         if response.on_hover_text(&text).clicked() {
             clicked = Some(f.id);
         }
     }
-    if let Some(id) = clicked {
-        let mode = if ui.input(|i| i.modifiers.command) { SelectMode::Toggle } else { SelectMode::Replace };
-        console.select([Target::whole(id)], mode);
-    }
+    clicked
 }
 
 /// Effet du programmer qui anime un paramètre, pour l'afficher dans sa ligne.

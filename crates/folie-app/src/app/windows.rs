@@ -9,6 +9,7 @@ use eframe::egui::{
 };
 
 use super::FolieApp;
+use crate::storage::ArtNetSettings;
 use crate::screens;
 use crate::workspace::{LAYOUT_SLOTS, Layout, Placement, WindowKind, Workspace, layout_key};
 use crate::{effects_ui, faders, monitor, playback_ui, theme, tracking_ui};
@@ -570,13 +571,16 @@ impl FolieApp {
     }
 
     fn output_contents(&mut self, ui: &mut egui::Ui) {
+        let count = self.snapshot.output.len().max(1);
+        let universe = self.monitor_universe.min(count - 1);
         egui::Panel::bottom("faders").resizable(false).show(ui, |ui| {
             ui.add_space(6.0);
             faders::show(
                 ui,
                 &mut self.fader_page,
-                &self.snapshot.channel_overrides[0],
-                &self.snapshot.output[0],
+                universe,
+                &self.snapshot.channel_overrides[universe],
+                &self.snapshot.output[universe],
                 self.display,
                 self.selected,
                 self.console.engine(),
@@ -586,14 +590,28 @@ impl FolieApp {
         egui::CentralPanel::default().show(ui, |ui| {
             self.output_status(ui);
             ui.add_space(6.0);
+            if count > 1 {
+                ui.horizontal(|ui| {
+                    theme::section(ui, "Grille");
+                    for u in 0..count {
+                        let label = format!("Univers {}", u + 1);
+                        if ui.selectable_label(u == universe, label).clicked() {
+                            self.monitor_universe = u;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            let universe = self.monitor_universe.min(count - 1);
             let starts: BTreeSet<u16> =
-                self.console.show.patch.fixtures().iter().filter(|f| f.universe == 0).map(|f| f.address).collect();
+                self.console.show.patch.fixtures().iter().filter(|f| f.universe == universe).map(|f| f.address).collect();
+            let labels = if universe == 0 { self.channel_labels.clone() } else { super::universe_labels(&self.console.show.patch, universe) };
             let marks = monitor::Marks {
-                labels: &self.channel_labels,
+                labels: &labels,
                 starts: &starts,
-                overrides: &self.snapshot.channel_overrides[0],
+                overrides: &self.snapshot.channel_overrides[universe],
             };
-            let output = &self.snapshot.output[0];
+            let output = &self.snapshot.output[universe];
             let clicked = egui::ScrollArea::vertical()
                 .auto_shrink(false)
                 .show(ui, |ui| monitor::show(ui, output, &marks, self.display, self.selected))
@@ -605,11 +623,13 @@ impl FolieApp {
         });
     }
 
-    /// Carte d'état de la sortie : interface, fréquence, erreurs, légende de la grille.
+    /// Carte d'état de la sortie : interface, fréquence, erreurs, légende de la grille,
+    /// puis les réglages Art-Net (un univers par ligne) et sACN.
     fn output_status(&mut self, ui: &mut egui::Ui) {
         let snapshot = self.snapshot.clone();
         let mut artnet = self.artnet.clone();
         let mut sacn = self.sacn.clone();
+        let universes = super::used_universes(&self.console.show.patch);
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -627,46 +647,23 @@ impl FolieApp {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 theme::section(ui, "Art-Net");
-                ui.checkbox(&mut artnet.enabled, "Actif").on_hover_text("Envoyer aussi l'univers en Art-Net, en plus de la sortie choisie");
+                ui.checkbox(&mut artnet.enabled, "Actif")
+                    .on_hover_text("Envoyer aussi en Art-Net chaque univers du patch, en plus de la sortie choisie");
                 let label = ui.label(egui::RichText::new("Destination").color(theme::MUTED));
-                let id = egui::Id::unique("artnet-destination");
-                let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| artnet.destination.clone());
-                let edit = ui
-                    .add(egui::TextEdit::singleline(&mut text).desired_width(130.0).font(egui::TextStyle::Monospace))
-                    .labelled_by(label.id)
-                    .on_hover_text("Adresse d'un node, ou de diffusion : 255.255.255.255, 2.255.255.255…");
-                if edit.lost_focus() {
-                    artnet.destination = text.trim().to_string();
-                    ui.data_mut(|d| d.remove::<String>(id));
-                } else if edit.has_focus() {
-                    ui.data_mut(|d| d.insert_temp(id, text));
-                }
-                let label = ui.label(egui::RichText::new("Univers").color(theme::MUTED));
-                ui.add(egui::DragValue::new(&mut artnet.universe).range(0..=folie_dmx::artnet::MAX_UNIVERSE)).labelled_by(label.id);
-                let (net, subnet, universe) = folie_dmx::artnet::split_universe(artnet.universe);
-                let detail = format!("net {net} · sous-réseau {subnet} · univers {universe}");
-                ui.label(egui::RichText::new(detail).size(11.5).color(theme::MUTED));
+                deferred_text(ui, "artnet-destination", &mut artnet.destination, "", label.id)
+                    .on_hover_text("Adresse d'un node ou d'une console, ou de diffusion : 255.255.255.255, 2.255.255.255…");
             });
+            artnet_routes(ui, &mut artnet, &universes);
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 theme::section(ui, "sACN");
-                ui.checkbox(&mut sacn.enabled, "Actif").on_hover_text("Envoyer aussi l'univers en sACN (E1.31), en plus de la sortie choisie");
+                ui.checkbox(&mut sacn.enabled, "Actif").on_hover_text("Envoyer aussi l'univers 1 en sACN (E1.31), en plus de la sortie choisie");
                 let label = ui.label(egui::RichText::new("Univers").color(theme::MUTED));
                 let (min, max) = (folie_dmx::sacn::MIN_UNIVERSE, folie_dmx::sacn::MAX_UNIVERSE);
                 ui.add(egui::DragValue::new(&mut sacn.universe).range(min..=max)).labelled_by(label.id);
                 let label = ui.label(egui::RichText::new("Node").color(theme::MUTED));
-                let id = egui::Id::unique("sacn-destination");
-                let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| sacn.destination.clone());
-                let edit = ui
-                    .add(egui::TextEdit::singleline(&mut text).hint_text("multicast").desired_width(130.0).font(egui::TextStyle::Monospace))
-                    .labelled_by(label.id)
+                deferred_text(ui, "sacn-destination", &mut sacn.destination, "multicast", label.id)
                     .on_hover_text("Vide : multicast, tous les récepteurs de l'univers. Sinon l'adresse d'un node.");
-                if edit.lost_focus() {
-                    sacn.destination = text.trim().to_string();
-                    ui.data_mut(|d| d.remove::<String>(id));
-                } else if edit.has_focus() {
-                    ui.data_mut(|d| d.insert_temp(id, text));
-                }
                 let label = ui.label(egui::RichText::new("Priorité").color(theme::MUTED));
                 ui.add(egui::DragValue::new(&mut sacn.priority).range(0..=200))
                     .labelled_by(label.id)
@@ -687,6 +684,58 @@ impl FolieApp {
             && self.command_line.report(result)
         {
             self.mark_dirty();
+        }
+    }
+}
+
+/// Champ d'adresse : la valeur ne change qu'à la fin de la saisie (sinon chaque lettre
+/// rebrancherait les sorties).
+fn deferred_text(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, value: &mut String, hint: &str, label: egui::Id) -> egui::Response {
+    let id = egui::Id::unique(salt);
+    let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| value.clone());
+    let edit = ui
+        .add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(130.0).font(egui::TextStyle::Monospace))
+        .labelled_by(label);
+    if edit.lost_focus() {
+        *value = text.trim().to_string();
+        ui.data_mut(|d| d.remove::<String>(id));
+    } else if edit.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    }
+    edit
+}
+
+/// Une ligne par univers du patch : envoyé ou non, adresse Art-Net, destination propre.
+fn artnet_routes(ui: &mut egui::Ui, artnet: &mut ArtNetSettings, universes: &BTreeSet<usize>) {
+    let mut taken: BTreeMap<u16, usize> = BTreeMap::new();
+    let indent = 70.0;
+    for &universe in universes {
+        let mut route = artnet.route(universe);
+        ui.horizontal(|ui| {
+            ui.add_space(indent);
+            let name = format!("Univers {}", universe + 1);
+            ui.checkbox(&mut route.enabled, egui::RichText::new(&name).monospace())
+                .on_hover_text(format!("Envoyer l'univers {} de Folie en Art-Net", universe + 1));
+            ui.label(egui::RichText::new("›").color(theme::MUTED));
+            let label = ui.label(egui::RichText::new("Art-Net").color(theme::MUTED));
+            ui.add(egui::DragValue::new(&mut route.port_address).range(0..=folie_dmx::artnet::MAX_UNIVERSE))
+                .labelled_by(label.id)
+                .on_hover_text("Adresse de port Art-Net (0 à 32767). Une grandMA2 lit l'Art-Net 0 sur son univers 1.");
+            let (net, subnet, u) = folie_dmx::artnet::split_universe(route.port_address);
+            ui.label(egui::RichText::new(format!("{net}:{subnet}:{u}")).monospace().size(11.5).color(theme::MUTED))
+                .on_hover_text("net : sous-réseau : univers");
+            let label = ui.label(egui::RichText::new("vers").color(theme::MUTED));
+            deferred_text(ui, ("artnet-route", universe), &mut route.destination, "commune", label.id)
+                .on_hover_text("Vide : la destination commune, au-dessus. Sinon l'adresse d'un autre node ou d'une autre console.");
+            if route.enabled
+                && let Some(other) = taken.insert(route.port_address, universe)
+            {
+                let text = format!("même adresse que l'univers {}", other + 1);
+                ui.label(egui::RichText::new(text).size(11.5).color(theme::DANGER));
+            }
+        });
+        if route != artnet.route(universe) {
+            artnet.routes.insert(universe, route);
         }
     }
 }

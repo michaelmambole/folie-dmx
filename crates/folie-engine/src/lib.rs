@@ -29,6 +29,10 @@ use playback::{Playback, Timing, Transition};
 /// 22,7 ms, soit ~44 trames par seconde au maximum.
 pub const DEFAULT_RATE_HZ: f64 = 44.0;
 
+/// Nombre maximal d'univers du moteur. Il en ajoute à la demande (patch, sorties),
+/// jusqu'à cette limite.
+pub const MAX_UNIVERSES: usize = 64;
+
 /// Canaux DMX forcés à la main (mode trad), par univers. `None` = non forcé.
 pub type ChannelOverrides = Box<[Option<u8>; CHANNELS_PER_UNIVERSE]>;
 
@@ -241,7 +245,8 @@ impl Engine {
         rx: Receiver<Command>,
         published: Arc<Mutex<Snapshot>>,
     ) -> Self {
-        let universes = config.universes.max(1);
+        let needed = outputs.iter().map(|b| b.universe + 1).filter(|n| *n <= MAX_UNIVERSES).max().unwrap_or(0);
+        let universes = config.universes.max(needed).clamp(1, MAX_UNIVERSES);
         let outputs = valid_bindings(outputs, universes);
         let state = Snapshot {
             channel_overrides: vec![no_overrides(); universes],
@@ -321,6 +326,8 @@ impl Engine {
                     self.state.attributes.retain(|key, _| {
                         patch.get(key.fixture).is_some_and(|f| key.parameter < f.mode().parameters.len())
                     });
+                    let needed = patch.fixtures().iter().map(|f| f.universe + 1).max().unwrap_or(0);
+                    self.ensure_universes(needed);
                     self.state.patch = patch;
                 }
                 Command::ClearProgrammer => {
@@ -396,6 +403,8 @@ impl Engine {
                 Command::SetProgrammerEffects(effects) => self.programmer_effects = effects,
                 Command::SetTempo(bpm) => self.state.tempo = bpm.clamp(1.0, 999.0),
                 Command::SetOutputs(outputs) => {
+                    let needed = outputs.iter().map(|b| b.universe + 1).filter(|n| *n <= MAX_UNIVERSES).max();
+                    self.ensure_universes(needed.unwrap_or(0));
                     self.outputs = valid_bindings(outputs, self.state.output.len());
                     self.state.output_names =
                         self.outputs.iter().map(|b| b.output.name().to_string()).collect();
@@ -647,6 +656,16 @@ impl Engine {
         values
     }
 
+    /// Ajoute des univers vides jusqu'à en avoir `count` (au plus [`MAX_UNIVERSES`]).
+    /// On n'en retire jamais : les canaux forcés d'un univers restent forcés.
+    fn ensure_universes(&mut self, count: usize) {
+        let count = count.min(MAX_UNIVERSES);
+        if self.state.output.len() < count {
+            self.state.output.resize(count, Universe::new());
+            self.state.channel_overrides.resize_with(count, no_overrides);
+        }
+    }
+
     fn set_override(&mut self, universe: usize, channel: u16, value: Option<u8>) {
         let slot = self
             .state
@@ -741,7 +760,7 @@ fn valid_bindings(outputs: Vec<OutputBinding>, universes: usize) -> Vec<OutputBi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use folie_dmx::OutputError;
+    use folie_dmx::{NullOutput, OutputError};
     use std::sync::Mutex as StdMutex;
 
     /// Sortie de test qui garde la dernière trame reçue.
@@ -835,6 +854,50 @@ mod tests {
         engine.send(Command::Blackout(true));
         engine.shutdown();
         assert_eq!(last.lock().unwrap().as_ref().unwrap().get(5), Ok(0));
+    }
+
+    #[test]
+    fn universes_follow_the_patch_and_the_outputs() {
+        use folie_fixture::{FixtureId, PatchedFixture, ofl};
+
+        let json = include_str!("../../../library/martin/rush-mh-6-wash.json");
+        let mh6 = Arc::new(ofl::parse(json, "martin/rush-mh-6-wash", "Martin").unwrap());
+        let mut patch = Patch::default();
+        let fixture = |id, universe| PatchedFixture {
+            id: FixtureId(id),
+            name: format!("MH6 {id}"),
+            fixture_type: mh6.clone(),
+            mode: 0,
+            universe,
+            address: 1,
+        };
+        patch.add(fixture(1, 0)).unwrap();
+        patch.add(fixture(2, 2)).unwrap();
+
+        let last = Arc::new(StdMutex::new(None));
+        let engine = spawn(EngineConfig { universes: 1, rate_hz: 200.0 }, Vec::new());
+        engine.send(Command::SetPatch(Arc::new(patch)));
+        // Sortie sur l'univers 3 (index 2) : acceptée, puisque le patch l'a créé.
+        engine.send(Command::SetOutputs(vec![OutputBinding { universe: 2, output: Box::new(Capture(last.clone())) }]));
+        engine.send(Command::SetAttribute { key: ParamKey { fixture: FixtureId(2), parameter: 1 }, value: 0xFF00 });
+        std::thread::sleep(Duration::from_millis(30));
+        let snapshot = engine.snapshot();
+        assert_eq!(snapshot.output.len(), 3, "univers 1 à 3");
+        assert_eq!(snapshot.channel_overrides.len(), 3);
+        assert_eq!(snapshot.output_names, ["capture"]);
+        assert_eq!(last.lock().unwrap().as_ref().unwrap().get(2), Ok(0xFF), "dimmer de la fixture 2");
+        assert_eq!(snapshot.output[0].get(2), Ok(0), "pas sur l'univers 1");
+
+        // Une sortie sur un univers que le patch n'utilise pas en ajoute un ; au-delà de la limite, refusée.
+        engine.send(Command::SetOutputs(vec![
+            OutputBinding { universe: 4, output: Box::new(NullOutput) },
+            OutputBinding { universe: MAX_UNIVERSES, output: Box::new(Capture(last.clone())) },
+        ]));
+        std::thread::sleep(Duration::from_millis(30));
+        let snapshot = engine.snapshot();
+        assert_eq!(snapshot.output.len(), 5);
+        assert_eq!(snapshot.output_names, ["virtuelle"]);
+        engine.shutdown();
     }
 
     #[test]

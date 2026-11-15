@@ -11,9 +11,11 @@ const FADER_SIZE: egui::Vec2 = egui::vec2(30.0, 150.0);
 
 /// Banque de faders, une page de 16 canaux à la fois, dessinés comme ceux des executors.
 /// Un fader affiche la valeur réellement envoyée ; le bouger force le canal (en rouge).
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
     page: &mut usize,
+    universe: usize,
     overrides: &ChannelOverrides,
     output: &Universe,
     display: DisplayMode,
@@ -40,7 +42,7 @@ pub fn show(
                 let button = egui::Button::new(text).stroke(egui::Stroke::new(1.0, theme::DANGER));
                 if ui.add(button).on_hover_text("Rend tous les canaux forcés au moteur").clicked() {
                     for channel in &forced {
-                        engine.send(Command::ReleaseChannel { universe: 0, channel: *channel });
+                        engine.send(Command::ReleaseChannel { universe, channel: *channel });
                     }
                 }
             }
@@ -56,14 +58,16 @@ pub fn show(
             let size = vec2(FADER_SIZE.x + 8.0, FADER_SIZE.y + 44.0);
             ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Center), |ui| {
                 let forced = overrides[channel as usize - 1].is_some();
-                fader(ui, channel, output, forced, display, selected == Some(channel), engine);
+                fader(ui, universe, channel, output, forced, display, selected == Some(channel), engine);
             });
         }
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fader(
     ui: &mut egui::Ui,
+    universe: usize,
     channel: u16,
     output: &Universe,
     forced: bool,
@@ -82,11 +86,11 @@ fn fader(
     response.widget_info(|| egui::WidgetInfo::slider(true, level as f64 * 100.0, &name));
     let response = response.on_hover_text(if forced { format!("{name} : forcé (clic droit pour relâcher)") } else { name });
     if response.secondary_clicked() {
-        engine.send(Command::ReleaseChannel { universe: 0, channel });
+        engine.send(Command::ReleaseChannel { universe, channel });
     } else if response.double_clicked() {
-        engine.set_channel(0, channel, if value == 255 { 0 } else { 255 });
+        engine.set_channel(universe, channel, if value == 255 { 0 } else { 255 });
     } else if response.changed() {
-        engine.set_channel(0, channel, (level * 255.0).round() as u8);
+        engine.set_channel(universe, channel, (level * 255.0).round() as u8);
     }
 
     let color = if forced {
