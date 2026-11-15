@@ -110,7 +110,7 @@ fn test(port: Option<&str>, channels: &str, seconds: f64) -> Result<()> {
 
     let engine = folie_engine::spawn(
         EngineConfig::default(),
-        vec![OutputBinding { universe: 0, output }],
+        vec![OutputBinding { universe: 0, output, guest: false }],
     );
 
     let start = Instant::now();

@@ -96,6 +96,9 @@ pub enum Command {
 pub struct OutputBinding {
     pub universe: usize,
     pub output: Box<dyn DmxOutput>,
+    /// Mode invité, pour une fusion HTP avec une autre console : seuls les canaux que
+    /// Folie pilote partent avec leur valeur, tous les autres à 0 (voir [`Snapshot::guest_output`]).
+    pub guest: bool,
 }
 
 impl std::fmt::Debug for OutputBinding {
@@ -103,6 +106,7 @@ impl std::fmt::Debug for OutputBinding {
         f.debug_struct("OutputBinding")
             .field("universe", &self.universe)
             .field("output", &self.output.name())
+            .field("guest", &self.guest)
             .finish()
     }
 }
@@ -130,6 +134,10 @@ pub struct Snapshot {
     pub channel_overrides: Vec<ChannelOverrides>,
     /// Valeurs réellement envoyées (blackout compris).
     pub output: Vec<Universe>,
+    /// Ce que reçoivent les sorties en mode invité : seulement les canaux que Folie pilote
+    /// (programmer et ses effets, executors allumés, canaux forcés), 0 ailleurs.
+    /// Vide tant qu'aucune sortie n'est invitée.
+    pub guest_output: Vec<Universe>,
     pub output_errors: u64,
     /// Trames émises en retard sur leur échéance.
     pub late_frames: u64,
@@ -704,24 +712,29 @@ impl Engine {
             .collect();
 
         let state = &mut self.state;
-        state.output.iter_mut().for_each(Universe::clear);
+        let guests = self.outputs.iter().any(|b| b.guest);
+        state.guest_output.resize(if guests { state.output.len() } else { 0 }, Universe::new());
+        state.output.iter_mut().chain(&mut state.guest_output).for_each(Universe::clear);
         if state.blackout {
             return;
         }
         state.patch.render(&values, &mut state.output);
+        // Invité : seulement ce que Folie tient. Une valeur absente de `values` est un
+        // paramètre que ni le programmer, ni ses effets, ni un executor allumé ne touche.
+        state.patch.render_only(&values, &mut state.guest_output);
         for (out, overrides) in state.output.iter_mut().zip(&state.channel_overrides) {
-            for (slot, forced) in out.as_mut_slice().iter_mut().zip(overrides.iter()) {
-                if let Some(value) = forced {
-                    *slot = *value;
-                }
-            }
+            force(out, overrides);
+        }
+        for (out, overrides) in state.guest_output.iter_mut().zip(&state.channel_overrides) {
+            force(out, overrides);
         }
     }
 
     fn emit(&mut self) {
         let mut offline = 0;
         for binding in &mut self.outputs {
-            if let Err(err) = binding.output.send(&self.state.output[binding.universe]) {
+            let frames = if binding.guest { &self.state.guest_output } else { &self.state.output };
+            if let Err(err) = binding.output.send(&frames[binding.universe]) {
                 self.state.output_errors += 1;
                 // Une erreur par seconde environ suffit dans les journaux.
                 if self.state.output_errors % 44 == 1 {
@@ -740,6 +753,15 @@ impl Engine {
     fn publish(&mut self) {
         self.state.frame += 1;
         self.published.lock().unwrap().clone_from(&self.state);
+    }
+}
+
+/// Les canaux forcés à la main passent devant tout.
+fn force(out: &mut Universe, overrides: &ChannelOverrides) {
+    for (slot, forced) in out.as_mut_slice().iter_mut().zip(overrides.iter()) {
+        if let Some(value) = forced {
+            *slot = *value;
+        }
     }
 }
 
@@ -813,7 +835,7 @@ mod tests {
     fn shutdown_does_not_wait_for_a_stuck_output() {
         let engine = spawn(
             EngineConfig { universes: 1, rate_hz: 200.0 },
-            vec![OutputBinding { universe: 0, output: Box::new(StuckOnClose) }],
+            vec![OutputBinding { universe: 0, output: Box::new(StuckOnClose), guest: false }],
         );
         let start = Instant::now();
         engine.shutdown();
@@ -826,7 +848,7 @@ mod tests {
         let plugged = Arc::new(AtomicBool::new(true));
         let engine = spawn(
             EngineConfig { universes: 1, rate_hz: 200.0 },
-            vec![OutputBinding { universe: 0, output: Box::new(Pluggable(plugged.clone())) }],
+            vec![OutputBinding { universe: 0, output: Box::new(Pluggable(plugged.clone())), guest: false }],
         );
         std::thread::sleep(Duration::from_millis(30));
         assert!(engine.snapshot().output_offline.is_empty());
@@ -844,7 +866,7 @@ mod tests {
         let last = Arc::new(StdMutex::new(None));
         let engine = spawn(
             EngineConfig { universes: 1, rate_hz: 200.0 },
-            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())) }],
+            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())), guest: false }],
         );
 
         engine.set_channel(0, 5, 200);
@@ -878,7 +900,7 @@ mod tests {
         let engine = spawn(EngineConfig { universes: 1, rate_hz: 200.0 }, Vec::new());
         engine.send(Command::SetPatch(Arc::new(patch)));
         // Sortie sur l'univers 3 (index 2) : acceptée, puisque le patch l'a créé.
-        engine.send(Command::SetOutputs(vec![OutputBinding { universe: 2, output: Box::new(Capture(last.clone())) }]));
+        engine.send(Command::SetOutputs(vec![OutputBinding { universe: 2, output: Box::new(Capture(last.clone())), guest: false }]));
         engine.send(Command::SetAttribute { key: ParamKey { fixture: FixtureId(2), parameter: 1 }, value: 0xFF00 });
         std::thread::sleep(Duration::from_millis(30));
         let snapshot = engine.snapshot();
@@ -890,13 +912,81 @@ mod tests {
 
         // Une sortie sur un univers que le patch n'utilise pas en ajoute un ; au-delà de la limite, refusée.
         engine.send(Command::SetOutputs(vec![
-            OutputBinding { universe: 4, output: Box::new(NullOutput) },
-            OutputBinding { universe: MAX_UNIVERSES, output: Box::new(Capture(last.clone())) },
+            OutputBinding { universe: 4, output: Box::new(NullOutput), guest: false },
+            OutputBinding { universe: MAX_UNIVERSES, output: Box::new(Capture(last.clone())), guest: false },
         ]));
         std::thread::sleep(Duration::from_millis(30));
         let snapshot = engine.snapshot();
         assert_eq!(snapshot.output.len(), 5);
         assert_eq!(snapshot.output_names, ["virtuelle"]);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn guest_outputs_send_only_what_folie_drives() {
+        use folie_fixture::{FixtureId, PatchedFixture, ofl};
+
+        let json = include_str!("../../../library/martin/rush-mh-6-wash.json");
+        let mh6 = Arc::new(ofl::parse(json, "martin/rush-mh-6-wash", "Martin").unwrap());
+        let mut patch = Patch::default();
+        patch
+            .add(PatchedFixture { id: FixtureId(1), name: "MH6".into(), fixture_type: mh6, mode: 0, universe: 0, address: 1 })
+            .unwrap();
+        // Paramètres de la MH 6 : 0 = Shutter (canal 1), 1 = Dimmer (canaux 2-3), 8 = Pan (canaux 10-11).
+        let (dimmer, pan) = (ParamKey { fixture: FixtureId(1), parameter: 1 }, ParamKey { fixture: FixtureId(1), parameter: 8 });
+        let cue = CueState {
+            label: String::new(),
+            values: HashMap::from([(pan, 0x3000)]),
+            fade: 0.0,
+            delay: 0.0,
+            times: HashMap::new(),
+            effects: Vec::new(),
+        };
+        let sequences: Sequences = HashMap::from([(1, Arc::new(vec![cue]))]);
+
+        let (normal, guest) = (Arc::new(StdMutex::new(None)), Arc::new(StdMutex::new(None)));
+        let engine = spawn(
+            EngineConfig { universes: 1, rate_hz: 200.0 },
+            vec![
+                OutputBinding { universe: 0, output: Box::new(Capture(normal.clone())), guest: false },
+                OutputBinding { universe: 0, output: Box::new(Capture(guest.clone())), guest: true },
+            ],
+        );
+        let frames = || {
+            std::thread::sleep(Duration::from_millis(30));
+            (normal.lock().unwrap().clone().unwrap(), guest.lock().unwrap().clone().unwrap())
+        };
+        engine.send(Command::SetPatch(Arc::new(patch)));
+        engine.send(Command::SetSequences(Arc::new(sequences)));
+
+        // Rien de piloté : la sortie normale envoie les valeurs par défaut, l'invitée rien du tout.
+        let (n, g) = frames();
+        assert_eq!((n.get(1), n.get(10)), (Ok(12), Ok(128)), "shutter et pan par défaut");
+        assert_eq!(g, Universe::new(), "invitée : tout à 0");
+
+        // Programmer : seul le dimmer part, ni le shutter ni le pan.
+        engine.send(Command::SetAttribute { key: dimmer, value: 0x8000 });
+        let (_, g) = frames();
+        assert_eq!((g.get(1), g.get(2), g.get(10)), (Ok(0), Ok(0x80), Ok(0)));
+
+        // Executor allumé : le pan de sa cue part aussi.
+        engine.send(Command::Go(1));
+        let (_, g) = frames();
+        assert_eq!((g.get(2), g.get(10)), (Ok(0x80), Ok(0x30)));
+
+        // Executor éteint, programmer vidé : retour à 0 partout ; un canal forcé passe quand même.
+        engine.send(Command::Off(1));
+        engine.send(Command::ClearProgrammer);
+        engine.set_channel(0, 100, 77);
+        let (n, g) = frames();
+        assert_eq!((g.get(2), g.get(10), g.get(100)), (Ok(0), Ok(0), Ok(77)));
+        assert_eq!(n.get(10), Ok(128), "la sortie normale revient au défaut");
+        assert_eq!(engine.snapshot().guest_output.len(), 1);
+
+        // Blackout : rien non plus.
+        engine.send(Command::Blackout(true));
+        let (_, g) = frames();
+        assert_eq!(g, Universe::new());
         engine.shutdown();
     }
 
@@ -921,7 +1011,7 @@ mod tests {
         let last = Arc::new(StdMutex::new(None));
         let engine = spawn(
             EngineConfig { universes: 1, rate_hz: 200.0 },
-            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())) }],
+            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())), guest: false }],
         );
         engine.send(Command::SetPatch(Arc::new(patch)));
         // Dimmer (paramètre 1, canaux 102-103) à 0x8040.
@@ -979,7 +1069,7 @@ mod tests {
         let last = Arc::new(StdMutex::new(None));
         let engine = spawn(
             EngineConfig { universes: 1, rate_hz: 200.0 },
-            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())) }],
+            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())), guest: false }],
         );
         let out = |channel| {
             std::thread::sleep(Duration::from_millis(30));
@@ -1076,7 +1166,7 @@ mod tests {
         let last = Arc::new(StdMutex::new(None));
         let engine = spawn(
             EngineConfig { universes: 1, rate_hz: 200.0 },
-            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())) }],
+            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())), guest: false }],
         );
         let out = |channel| {
             std::thread::sleep(Duration::from_millis(30));
@@ -1159,7 +1249,7 @@ mod tests {
         let last = Arc::new(StdMutex::new(None));
         let engine = spawn(
             EngineConfig { universes: 1, rate_hz: 200.0 },
-            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())) }],
+            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())), guest: false }],
         );
         let out = |channel| {
             std::thread::sleep(Duration::from_millis(30));

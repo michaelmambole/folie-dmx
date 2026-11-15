@@ -603,6 +603,18 @@ impl FolieApp {
                 ui.add_space(4.0);
             }
             let universe = self.monitor_universe.min(count - 1);
+            // Univers envoyé en invité : la grille peut montrer ce qui part réellement.
+            let guest = self.artnet.enabled
+                && self.artnet.route(universe).guest
+                && self.snapshot.guest_output.len() > universe;
+            if guest {
+                ui.horizontal(|ui| {
+                    theme::section(ui, "Invité");
+                    ui.checkbox(&mut self.monitor_guest, "Voir ce qui part en Art-Net")
+                        .on_hover_text("Seuls les canaux que Folie pilote partent ; les autres à 0, laissés à l'autre console");
+                });
+                ui.add_space(4.0);
+            }
             let starts: BTreeSet<u16> =
                 self.console.show.patch.fixtures().iter().filter(|f| f.universe == universe).map(|f| f.address).collect();
             let labels = if universe == 0 { self.channel_labels.clone() } else { super::universe_labels(&self.console.show.patch, universe) };
@@ -611,7 +623,11 @@ impl FolieApp {
                 starts: &starts,
                 overrides: &self.snapshot.channel_overrides[universe],
             };
-            let output = &self.snapshot.output[universe];
+            let output = if guest && self.monitor_guest {
+                &self.snapshot.guest_output[universe]
+            } else {
+                &self.snapshot.output[universe]
+            };
             let clicked = egui::ScrollArea::vertical()
                 .auto_shrink(false)
                 .show(ui, |ui| monitor::show(ui, output, &marks, self.display, self.selected))
@@ -629,6 +645,7 @@ impl FolieApp {
         let snapshot = self.snapshot.clone();
         let mut artnet = self.artnet.clone();
         let mut sacn = self.sacn.clone();
+        let mut usb_universe = self.usb_universe;
         let universes = super::used_universes(&self.console.show.patch);
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -638,6 +655,13 @@ impl FolieApp {
                 ui.label(egui::RichText::new(format!("{:.1} Hz", self.rate.hz)).monospace().color(theme::MUTED));
                 let errors = egui::RichText::new(format!("erreurs {}", snapshot.output_errors));
                 ui.label(if snapshot.output_errors > 0 { errors.color(theme::DANGER) } else { errors.color(theme::MUTED) });
+                ui.add_space(8.0);
+                let label = ui.label(egui::RichText::new("USB Pro : univers").color(theme::MUTED));
+                let mut number = usb_universe + 1;
+                ui.add(egui::DragValue::new(&mut number).range(1..=folie_engine::MAX_UNIVERSES))
+                    .labelled_by(label.id)
+                    .on_hover_text("L'interface USB ne sort qu'un univers : celui-ci. Les autres partent en Art-Net.");
+                usb_universe = number - 1;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     theme::chip(ui, theme::DANGER, "forcé");
                     theme::chip(ui, theme::TEXT, "niveau");
@@ -670,9 +694,10 @@ impl FolieApp {
                     .on_hover_text("0 à 200 (100 par défaut) : un récepteur suit la source de plus haute priorité");
             });
         });
-        if artnet != self.artnet || sacn != self.sacn {
+        if artnet != self.artnet || sacn != self.sacn || usb_universe != self.usb_universe {
             self.artnet = artnet;
             self.sacn = sacn;
+            self.usb_universe = usb_universe;
             self.artnet_changed();
         }
     }
@@ -727,6 +752,11 @@ fn artnet_routes(ui: &mut egui::Ui, artnet: &mut ArtNetSettings, universes: &BTr
             let label = ui.label(egui::RichText::new("vers").color(theme::MUTED));
             deferred_text(ui, ("artnet-route", universe), &mut route.destination, "commune", label.id)
                 .on_hover_text("Vide : la destination commune, au-dessus. Sinon l'adresse d'un autre node ou d'une autre console.");
+            ui.checkbox(&mut route.guest, "invité").on_hover_text(
+                "Fusion avec une autre console (HTP) : seuls les canaux que Folie pilote partent \
+                 (programmer, executors allumés, canaux forcés), 0 partout ailleurs. \
+                 L'autre console garde la main sur tout le reste.",
+            );
             if route.enabled
                 && let Some(other) = taken.insert(route.port_address, universe)
             {

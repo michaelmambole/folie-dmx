@@ -15,7 +15,7 @@ fn main() {
     env_logger::init();
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../library"));
     let (library, _) = Library::load_dir(root);
-    let engine = folie_engine::spawn(EngineConfig::default(), vec![OutputBinding { universe: 0, output: Box::new(NullOutput) }]);
+    let engine = folie_engine::spawn(EngineConfig::default(), vec![OutputBinding { universe: 0, output: Box::new(NullOutput), guest: false }]);
     let mut console = Console::new(engine);
     for i in 0..4u32 {
         let fixture = PatchedFixture {

@@ -898,7 +898,7 @@ mod tests {
         let (library, _) = Library::load_dir(root);
         let engine = folie_engine::spawn(
             EngineConfig { universes: 1, rate_hz: 200.0 },
-            vec![OutputBinding { universe: 0, output: Box::new(NullOutput) }],
+            vec![OutputBinding { universe: 0, output: Box::new(NullOutput), guest: false }],
         );
         let mut console = Console::new(engine);
         let mut add = |id, key: &str, mode, address| {

@@ -213,6 +213,21 @@ impl Patch {
         (candidate as usize + footprint as usize - 1 <= CHANNELS_PER_UNIVERSE).then_some(candidate)
     }
 
+    /// Comme [`Patch::render`], mais n'écrit que les paramètres présents dans `values` :
+    /// les autres canaux gardent ce qu'ils avaient (0 dans un univers vide).
+    pub fn render_only(&self, values: &HashMap<ParamKey, u16>, universes: &mut [Universe]) {
+        for fixture in &self.fixtures {
+            let Some(universe) = universes.get_mut(fixture.universe) else { continue };
+            let start = fixture.address as usize - 1;
+            let dmx = &mut universe.as_mut_slice()[start..];
+            for (index, parameter) in fixture.mode().parameters.iter().enumerate() {
+                if let Some(value) = values.get(&ParamKey { fixture: fixture.id, parameter: index }) {
+                    parameter.write(*value, dmx);
+                }
+            }
+        }
+    }
+
     /// Écrit dans les univers la valeur de chaque paramètre patché :
     /// celle de `values` si elle existe, sinon la valeur par défaut du paramètre.
     pub fn render(&self, values: &HashMap<ParamKey, u16>, universes: &mut [Universe]) {

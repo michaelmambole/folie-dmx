@@ -30,6 +30,9 @@ struct Settings {
     /// Sortie sACN, en plus de la sortie choisie.
     #[serde(default)]
     sacn: SacnSettings,
+    /// Univers de Folie (base 0) envoyé par l'interface USB (un seul univers).
+    #[serde(default)]
+    usb_universe: usize,
     /// Télécommande web.
     #[serde(default)]
     remote: RemoteSettings,
@@ -103,6 +106,9 @@ pub struct ArtNetRoute {
     pub port_address: u16,
     /// Vide : la destination commune.
     pub destination: String,
+    /// Fusion avec une autre console (HTP) : seuls les canaux que Folie pilote partent,
+    /// 0 ailleurs, pour que l'autre console garde la main sur le reste.
+    pub guest: bool,
 }
 
 impl Default for ArtNetRoute {
@@ -115,7 +121,7 @@ impl ArtNetRoute {
     /// Comme la grandMA2 : l'univers 1 part en 0:0:0, l'univers 2 en 0:0:1…
     pub fn default_for(universe: usize) -> Self {
         let port_address = (universe as u16).min(folie_dmx::artnet::MAX_UNIVERSE);
-        Self { enabled: true, port_address, destination: String::new() }
+        Self { enabled: true, port_address, destination: String::new(), guest: false }
     }
 }
 
@@ -284,6 +290,14 @@ impl Storage {
 
     pub fn set_artnet(&self, artnet: &ArtNetSettings) {
         self.update_settings(|s| s.artnet = artnet.clone());
+    }
+
+    pub fn usb_universe(&self) -> usize {
+        self.settings().usb_universe
+    }
+
+    pub fn set_usb_universe(&self, universe: usize) {
+        self.update_settings(|s| s.usb_universe = universe);
     }
 
     pub fn sacn(&self) -> SacnSettings {

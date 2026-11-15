@@ -156,6 +156,8 @@ pub struct FolieApp {
     snapshot: Snapshot,
     ports: Vec<PortCandidate>,
     output: OutputChoice,
+    /// Univers de Folie (base 0) envoyé par l'USB Pro, qui n'en sort qu'un.
+    pub(crate) usb_universe: usize,
     /// Sortie Art-Net, envoyée en plus de `output`.
     pub(crate) artnet: ArtNetSettings,
     /// Univers envoyés en Art-Net au dernier branchement des sorties.
@@ -193,6 +195,8 @@ pub struct FolieApp {
     fader_page: usize,
     /// Univers montré par la grille et les faders de la fenêtre Sortie DMX (base 0).
     monitor_universe: usize,
+    /// La grille montre ce qui part en mode invité plutôt que ce que Folie calcule.
+    monitor_guest: bool,
     selected: Option<u16>,
     rate: RateMeter,
 }
@@ -203,7 +207,7 @@ impl FolieApp {
         crate::theme::apply(&cc.egui_ctx);
         let engine = folie_engine::spawn(
             EngineConfig::default(),
-            vec![OutputBinding { universe: 0, output: Box::new(NullOutput) }],
+            vec![OutputBinding { universe: 0, output: Box::new(NullOutput), guest: false }],
         );
         let (library, library_errors) = load_library(&storage);
         let console = Console::new(engine);
@@ -211,6 +215,7 @@ impl FolieApp {
         let layouts = storage.layouts();
         let artnet = storage.artnet();
         let sacn = storage.sacn();
+        let usb_universe = storage.usb_universe().min(folie_engine::MAX_UNIVERSES - 1);
         let remote_settings = storage.remote();
         let osc_settings = storage.osc();
         let midi_settings = storage.midi();
@@ -235,6 +240,7 @@ impl FolieApp {
             fixture_sheet: Default::default(),
             ports: Vec::new(),
             output: OutputChoice::Virtual,
+            usb_universe,
             artnet,
             artnet_universes: BTreeSet::from([0]),
             sacn,
@@ -269,6 +275,7 @@ impl FolieApp {
             display: DisplayMode::Percent,
             fader_page: 0,
             monitor_universe: 0,
+            monitor_guest: false,
             selected: None,
             rate: RateMeter { since: Instant::now(), frame: 0, hz: 0.0 },
         };
@@ -343,7 +350,7 @@ impl FolieApp {
                 }
             },
         };
-        let mut outputs = vec![OutputBinding { universe: 0, output: primary }];
+        let mut outputs = vec![OutputBinding { universe: self.usb_universe, output: primary, guest: false }];
         self.error = None;
         self.artnet_universes = used_universes(&self.console.show.patch);
         if self.artnet.enabled {
@@ -366,7 +373,7 @@ impl FolieApp {
                 folie_dmx::sacn::Sacn::open(self.sacn.universe, ip, self.sacn.priority).map_err(|err| format!("sACN : {err}"))
             });
             match opened {
-                Ok(sacn) => outputs.push(OutputBinding { universe: 0, output: Box::new(sacn) }),
+                Ok(sacn) => outputs.push(OutputBinding { universe: 0, output: Box::new(sacn), guest: false }),
                 Err(err) => {
                     self.sacn.enabled = false;
                     self.error = Some(err);
@@ -377,6 +384,7 @@ impl FolieApp {
         self.output = choice;
         self.file.storage.set_artnet(&self.artnet);
         self.file.storage.set_sacn(&self.sacn);
+        self.file.storage.set_usb_universe(self.usb_universe);
     }
 
     /// Une sortie Art-Net par univers utilisé, vers sa destination (ou la destination commune).
@@ -393,7 +401,7 @@ impl FolieApp {
                 format!("Art-Net : adresse « {destination} » illisible (univers {})", universe + 1)
             })?;
             let output = ArtNet::open(ip, route.port_address).map_err(|err| format!("Art-Net : {err}"))?;
-            bindings.push(OutputBinding { universe, output: Box::new(output) });
+            bindings.push(OutputBinding { universe, output: Box::new(output), guest: route.guest });
         }
         Ok(bindings)
     }
@@ -521,7 +529,9 @@ impl FolieApp {
             OutputChoice::Port(path) if unplugged => {
                 ("USB Pro débranchée".to_string(), format!("Enttec USB Pro sur {path} : reconnexion automatique dès son retour"))
             }
-            OutputChoice::Port(path) => ("USB Pro".to_string(), format!("Enttec USB Pro sur {path}")),
+            OutputChoice::Port(path) => {
+                ("USB Pro".to_string(), format!("Enttec USB Pro sur {path}, univers {}", self.usb_universe + 1))
+            }
         };
         let state = match &self.output {
             _ if unplugged => Some(theme::DANGER),
@@ -3500,7 +3510,7 @@ mod tests {
         harness.get_by_role_and_label(Role::CheckBox, "Univers 2");
 
         // L'univers 2 vers une autre console, sur l'Art-Net 5 ; l'univers 1 n'est plus envoyé.
-        let route = crate::storage::ArtNetRoute { port_address: 5, destination: "127.0.0.2".into(), enabled: true };
+        let route = crate::storage::ArtNetRoute { port_address: 5, destination: "127.0.0.2".into(), enabled: true, guest: false };
         harness.state_mut().artnet.routes.insert(1, route);
         harness.state_mut().artnet_changed();
         harness.get_by_role_and_label(Role::CheckBox, "Univers 1").click();
@@ -3512,6 +3522,24 @@ mod tests {
         harness.get_by_role_and_label(Role::Button, "Univers 2").click();
         settle(&mut harness);
         assert_eq!(harness.state().monitor_universe, 1);
+        assert!(harness.state().snapshot.guest_output.is_empty(), "rien d'invité : pas de second calcul");
+
+        // Univers 2 en invité : le moteur calcule ce qui part, et la grille peut le montrer.
+        harness.get_all_by_role_and_label(Role::CheckBox, "invité").nth(1).unwrap().click();
+        settle(&mut harness);
+        assert!(harness.state().artnet.route(1).guest);
+        assert!(Storage::at(dir.path()).artnet().route(1).guest, "gardé pour la prochaine fois");
+        assert_eq!(harness.state().snapshot.guest_output.len(), 2);
+        assert_ne!(harness.state().snapshot.output[1], folie_dmx::Universe::new(), "valeurs par défaut calculées");
+        assert_eq!(harness.state().snapshot.guest_output[1], folie_dmx::Universe::new(), "rien de piloté : rien ne part");
+        harness.get_by_role_and_label(Role::CheckBox, "Voir ce qui part en Art-Net").click();
+        settle(&mut harness);
+        assert!(harness.state().monitor_guest);
+
+        // L'USB Pro sur l'univers 2.
+        harness.state_mut().usb_universe = 1;
+        harness.state_mut().artnet_changed();
+        assert_eq!(Storage::at(dir.path()).usb_universe(), 1, "gardé pour la prochaine fois");
         if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
             let path = std::path::Path::new(&dir).join("artnet.png");
             harness.render().expect("rendu").save(&path).expect("écriture de l'image");
@@ -3862,7 +3890,7 @@ mod tests {
         let plugged = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         harness.state_mut().output = OutputChoice::Port("/dev/cu.essai".into());
         let output = Box::new(Pluggable(plugged.clone()));
-        harness.state().engine().send(Command::SetOutputs(vec![OutputBinding { universe: 0, output }]));
+        harness.state().engine().send(Command::SetOutputs(vec![OutputBinding { universe: 0, output, guest: false }]));
         settle(&mut harness);
         harness.get_by_label("USB Pro");
 
