@@ -356,7 +356,7 @@ pub fn tracking_window(ui: &mut egui::Ui, console: &mut Console, snapshot: &Snap
             ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, "PARAMÈTRE", egui::FontId::proportional(11.0), theme::MUTED);
             for (index, (number, name)) in sheet.cues.iter().enumerate() {
                 let is_current = current == Some(index);
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(CELL_WIDTH, ROW_HEIGHT + 4.0), egui::Sense::hover());
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(CELL_WIDTH, ROW_HEIGHT + 4.0), egui::Sense::click());
                 let painter = ui.painter_at(rect);
                 if is_current {
                     painter.rect_filled(rect, 0.0, theme::EXECUTOR.gamma_multiply(0.10));
@@ -366,6 +366,13 @@ pub fn tracking_window(ui: &mut egui::Ui, console: &mut Console, snapshot: &Snap
                 let font = egui::FontId::new(11.5, theme::medium());
                 painter.text(rect.right_center() - egui::vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, &title, font, color);
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &title));
+                // Clic droit sur une cue : la charger dans le programmer.
+                egui::Popup::context_menu(&response).show(|ui| {
+                    ui.label(RichText::new(format!("Cue {title}")).family(theme::medium()));
+                    if let Some(a) = crate::playback_ui::load_cue_buttons(ui, console, executor, *number) {
+                        action = Some(a);
+                    }
+                });
             }
         });
         let mut fixture = None;

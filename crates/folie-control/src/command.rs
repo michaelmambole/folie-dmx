@@ -14,6 +14,7 @@
 //! Fixture 2 Release             Assert Executor 3
 //! Osc "Reaper" "/play"           Osc "Reaper" "/marker" 3
 //! Blind   Blind Off
+//! At Cue 5   At Cue 5 Tracking   At Executor 3 Cue 5   Update   Update Cue 5
 //! Sound 3   Sound 3 Off   Sound 3 Off Fade 2   Sound Off
 //! ```
 //!
@@ -63,6 +64,8 @@ pub enum Keyword {
     Osc,
     Blind,
     Sound,
+    Update,
+    Tracking,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
@@ -78,7 +81,7 @@ pub(crate) const ALIASES: [(&str, Keyword); 8] = [
     ("o", Keyword::Off),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 33] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 35] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -112,6 +115,8 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 33] = [
     ("osc", Keyword::Osc),
     ("blind", Keyword::Blind),
     ("sound", Keyword::Sound),
+    ("update", Keyword::Update),
+    ("tracking", Keyword::Tracking),
 ];
 
 impl Keyword {
@@ -150,6 +155,8 @@ impl Keyword {
             Self::Osc => "Osc",
             Self::Blind => "Blind",
             Self::Sound => "Sound",
+            Self::Update => "Update",
+            Self::Tracking => "Tracking",
         }
     }
 
@@ -327,6 +334,12 @@ pub enum Command {
     Osc { destination: String, address: String, args: Vec<OscArg> },
     /// `Sound 3` : lance le son 3 ; `Sound 3 Off Fade 2` l'arrête ; `Sound Off` : tous.
     Sound { number: Option<u32>, stop: Option<f32> },
+    /// `At Cue 5` : les valeurs de la cue entrent dans le programmer (celles de la sélection,
+    /// s'il y en a une). `Tracking` : l'état suivi complet plutôt que ses valeurs propres.
+    LoadCue { selection: Option<Selection>, executor: Option<ExecutorRef>, cue: CueNumber, tracking: bool },
+    /// `Update` : le programmer réécrit la cue chargée (sinon la cue en cours) ;
+    /// `Update Cue 5`, `Update Executor 3 Cue 5` la désignent.
+    Update { executor: Option<ExecutorRef>, cue: Option<CueNumber> },
 }
 
 struct Parser {
@@ -662,6 +675,12 @@ impl Parser {
                 let number = self.cue_number()?;
                 if k == Keyword::Block { Command::Block(number) } else { Command::Unblock(number) }
             }
+            Some(Token::Keyword(Keyword::Update)) => {
+                self.position += 1;
+                let executor = self.optional_executor()?;
+                let cue = if self.eat(Keyword::Cue) { Some(self.cue_number()?) } else { None };
+                Command::Update { executor, cue }
+            }
             Some(Token::Keyword(Keyword::Fix)) => {
                 self.position += 1;
                 self.eat(Keyword::Executor);
@@ -715,6 +734,19 @@ impl Parser {
                 } else {
                     None
                 };
+                if attribute.is_none()
+                    && self.peek() == Some(&Token::Keyword(Keyword::At))
+                    && matches!(self.tokens.get(self.position + 1), Some(Token::Keyword(Keyword::Cue | Keyword::Executor)))
+                {
+                    self.position += 1;
+                    let executor = self.optional_executor()?;
+                    if !self.eat(Keyword::Cue) {
+                        return Err(SyntaxError("At Executor 3 Cue <numéro> attendu".into()));
+                    }
+                    let cue = self.cue_number()?;
+                    let tracking = self.eat(Keyword::Tracking);
+                    return self.end(Command::LoadCue { selection, executor, cue, tracking });
+                }
                 let value = if self.eat(Keyword::At) { Some(self.value()?) } else { None };
                 if selection.is_none() && value.is_none() {
                     return Err(SyntaxError(match self.peek() {
@@ -865,6 +897,25 @@ mod tests {
         assert!(parse("Goto 5").unwrap_err().0.contains("Goto Cue"));
         assert_eq!(parse("eff 3"), Ok(Command::ApplyEffect(3)));
         assert_eq!(parse("Store Exec 4"), Ok(Command::StoreExecutor(here(4))));
+        assert_eq!(
+            parse("At Cue 5"),
+            Ok(Command::LoadCue { selection: None, executor: None, cue: cue("5"), tracking: false })
+        );
+        assert_eq!(
+            parse("at exec 2.3 cue 1.5 tr"),
+            Ok(Command::LoadCue {
+                selection: None,
+                executor: Some(ExecutorRef { page: Some(2), slot: 3 }),
+                cue: cue("1.5"),
+                tracking: true
+            })
+        );
+        assert!(matches!(parse("Fixture 1 Thru 3 At Cue 2"), Ok(Command::LoadCue { selection: Some(_), .. })));
+        assert!(parse("At Executor 3").is_err());
+        assert!(parse("At Cue 2 Fade 3").is_err());
+        assert_eq!(parse("Update"), Ok(Command::Update { executor: None, cue: None }));
+        assert_eq!(parse("up cue 5"), Ok(Command::Update { executor: None, cue: Some(cue("5")) }));
+        assert_eq!(parse("Update Executor 4 Cue 2"), Ok(Command::Update { executor: Some(here(4)), cue: Some(cue("2")) }));
         assert_eq!(parse("off all"), Ok(Command::OffAll));
         assert_eq!(parse("Tempo 128"), Ok(Command::SetTempo(128.0)));
         assert!(parse("Tempo 0").is_err());

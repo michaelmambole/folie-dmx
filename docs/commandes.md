@@ -85,6 +85,30 @@ une nouvelle. `Fade` ne vaut que pour les cues. Avec un programmer vide, `Store 
 crée une cue vide : elle ne porte qu'une commande « Au départ » (clic droit sur la cue),
 pour lancer un son, une macro, un message OSC au bon moment.
 
+## Retoucher une cue
+
+Comme sur la grandMA2 : on charge la cue dans le programmer, on la modifie, puis `Update`
+la réécrit. En blind, on prépare ainsi la cue suivante sans que la scène bouge.
+
+| Commande | Effet |
+|---|---|
+| `At Cue 5` | les valeurs propres de la cue 5 (ce qu'elle change elle-même) entrent dans le programmer |
+| `At Cue 5 Tracking` | l'état complet de la cue 5, valeurs suivies des cues précédentes comprises |
+| `Fixture 1 Thru 4 At Cue 5` | seulement les valeurs de ces fixtures |
+| `At Executor 3 Cue 5` | la cue 5 de l'executor 3 |
+| `Update` | réécrit la cue chargée ; sans cue chargée, la cue en cours de l'executor sélectionné |
+| `Update Cue 5` | réécrit la cue 5 de l'executor sélectionné |
+| `Update Executor 3 Cue 5` | la cue 5 de l'executor 3 |
+
+Sans sélection, `At Cue 5` charge toute la cue et sélectionne ses fixtures. À la souris :
+clic droit sur une cue dans les fenêtres Cues et Tracking, « Charger dans le programmer ».
+
+`Update` respecte le tracking : une valeur que la cue suit déjà telle quelle n'y est pas
+écrite en dur, elle continue de venir de la cue précédente. Seules les valeurs qui changent
+quelque chose sont écrites ; la ligne de commande dit combien ont changé, combien sont
+ajoutées et combien étaient déjà identiques. Le programmer est gardé : `ClearAll` le vide
+(et oublie la cue chargée).
+
 ## Jouer les executors et les cues
 
 L'executor sélectionné est celui du GO principal : `Go`, `Back`, `Off`, `Goto Cue`,
@@ -171,7 +195,7 @@ Les destinations se règlent dans le menu Télécommande.
 | Effect | `eff` |
 
 Les autres mots s'abrègent par leur début, tant qu'un seul mot commence ainsi :
-`stor`, `del`, `lab`, `mac`. Un début ambigu est refusé avec la liste des possibilités :
+`stor`, `del`, `lab`, `mac`, `up`. Un début ambigu est refusé avec la liste des possibilités :
 `c` peut être Clear, ClearAll ou Cue.
 
 ## Raccourcis clavier
@@ -194,6 +218,6 @@ Sous Windows, Ctrl remplace Cmd et Alt remplace Option.
 
 ## Ce qui manque par rapport à la grandMA2
 
-Pas encore de Copy, Move, Update, Assign, Oops ni Highlight. Une seule valeur par
+Pas encore de Copy, Move, Assign, Oops ni Highlight. Une seule valeur par
 commande (`At 50`, pas de `At 0 Thru 100`). Les cues se rangent sur la séquence de
 l'executor sélectionné, sans `Sequence 3` en ligne de commande.

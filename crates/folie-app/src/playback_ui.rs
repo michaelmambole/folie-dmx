@@ -817,6 +817,27 @@ fn forget_cue_menu(ctx: &egui::Context, number: CueNumber) {
 }
 
 /// Menu du clic droit d'une cue : renommer, temps par famille.
+/// « Charger dans le programmer » : les valeurs propres de la cue ou son état suivi entrent
+/// dans le programmer (le blind, s'il est actif), comme `At Cue 5` ; `Update` les réécrira.
+pub fn load_cue_buttons(ui: &mut egui::Ui, console: &mut Console, executor: u32, number: CueNumber) -> Action {
+    let mut action = None;
+    let into = if console.blind() { "le programmer blind" } else { "le programmer" };
+    ui.horizontal(|ui| {
+        ui.label(format!("Charger dans {into}"));
+        let help = format!("Ce que la cue {number} change elle-même (At Cue {number}) ; Update réécrit la cue");
+        if ui.button("Valeurs propres").on_hover_text(help).clicked() {
+            action = Some(console.load_cue(Some(executor), number, false, None));
+            ui.close();
+        }
+        let help = format!("Tout ce que tient la cue {number}, valeurs suivies comprises (At Cue {number} Tracking)");
+        if ui.button("État suivi").on_hover_text(help).clicked() {
+            action = Some(console.load_cue(Some(executor), number, true, None));
+            ui.close();
+        }
+    });
+    action
+}
+
 fn cue_menu(ui: &mut egui::Ui, console: &mut Console, number: CueNumber, cue: &Cue) -> Action {
     theme::menu_fields(ui);
     let id = egui::Id::unique(("rename-cue", number));
@@ -839,6 +860,10 @@ fn cue_menu(ui: &mut egui::Ui, console: &mut Console, number: CueNumber, cue: &C
             renamed = true;
         }
     });
+    let executor = console.selected_executor();
+    if let Some(a) = load_cue_buttons(ui, console, executor, number) {
+        action = Some(a);
+    }
     // Commande jouée au départ de la cue : OSC vers Reaper, macro, autre executor…
     let command_id = egui::Id::unique(("cue-command", number));
     let mut command = ui.data_mut(|d| d.get_temp::<String>(command_id)).unwrap_or_else(|| cue.command.clone());
@@ -1198,7 +1223,7 @@ pub fn cues_window(ui: &mut egui::Ui, console: &mut Console, snapshot: &Snapshot
             ui.add_sized([62.0, 14.0], head("délai"));
             ui.add_sized([62.0, 14.0], head("fondu"));
             ui.add_space(12.0);
-            ui.label(RichText::new("Clic droit : nom et temps").size(11.0).color(theme::MUTED));
+            ui.label(RichText::new("Clic droit : nom, temps, charger").size(11.0).color(theme::MUTED));
         });
     });
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {

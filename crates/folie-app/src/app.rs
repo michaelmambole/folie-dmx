@@ -3423,6 +3423,77 @@ mod tests {
         harness.get(described("Enregistrée dans la cue 1 Face · preset 1.1 « Demi » · temps propres 0s +1"));
     }
 
+    /// Clic droit sur une cue (Tracking, Cues) : elle se charge dans le programmer, ici en
+    /// blind pour préparer la cue suivante ; `Update` la réécrit sans que la scène bouge.
+    #[test]
+    fn load_a_cue_from_the_windows_and_update_it_in_blind() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        let window = |kind, x: f32, y: f32, w: f32, h: f32| WindowState {
+            kind,
+            placement: Placement::at_size(egui::pos2(x, y), egui::vec2(w, h)),
+            preset_family: None,
+        };
+        workspace.windows.push(window(WindowKind::Tracking, 1400.0, 40.0, 760.0, 420.0));
+        workspace.windows.push(window(WindowKind::Cues, 1400.0, 500.0, 760.0, 380.0));
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2200.0, 1000.0));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 2);
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Fixture 1 At 100");
+        command(&mut harness, r#"Store Cue 1 Fade 0 "Face""#);
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Fixture 2 At 50");
+        command(&mut harness, r#"Store Cue 2 Fade 0 "Contre""#);
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Goto Cue 1");
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num1); // ferme le Patch
+        settle(&mut harness);
+        assert_eq!((output(&harness, 2), output(&harness, 16)), (255, 0), "cue 1 sur scène");
+        command(&mut harness, "Blind");
+        let feedback = |h: &Harness<'_, FolieApp>| h.state().command_line.feedback.clone().map(|f| f.1).unwrap_or_default();
+
+        // Tracking : clic droit sur l'en-tête de la cue 2, état suivi.
+        harness.get_by_label("2 Contre").click_secondary();
+        harness.run_steps(2);
+        harness.get_by_label("Charger dans le programmer blind");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("tracking-load-cue.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label("État suivi").click();
+        settle(&mut harness);
+        assert!(feedback(&harness).contains("chargée (état suivi, en blind)"), "{}", feedback(&harness));
+        assert_eq!(harness.state().console.programmer().len(), 2, "fixture 1 suivie, fixture 2");
+        assert_eq!(output(&harness, 16), 0, "blind : rien ne bouge");
+
+        command(&mut harness, "Fixture 2 At 80");
+        command(&mut harness, "Update");
+        assert_eq!(feedback(&harness), "Cue 2 de l'executor 1 mise à jour : 1 valeur changée, 1 déjà identique laissée");
+        let cue2 = |h: &Harness<'_, FolieApp>| h.state().console.show.sequences[&1].cues[&folie_show::CueNumber::whole(2)].clone();
+        assert!(!cue2(&harness).values.contains_key(&folie_fixture::FixtureId(1)), "la fixture 1 reste suivie");
+        assert_eq!(output(&harness, 16), 0, "toujours la cue 1 sur scène");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("update-cue.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+
+        // Cues : clic droit sur la ligne, valeurs propres.
+        command(&mut harness, "ClearAll");
+        harness.get_by_label("Contre").click_secondary();
+        harness.run_steps(2);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("cues-load-cue.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label("Valeurs propres").click();
+        settle(&mut harness);
+        assert!(feedback(&harness).contains("chargée (valeurs propres, en blind)"), "{}", feedback(&harness));
+        assert_eq!(harness.state().console.programmer().len(), 1, "seulement la fixture 2");
+        command(&mut harness, "Blind Off");
+        command(&mut harness, "Go");
+        assert_eq!(output(&harness, 16), 204, "la cue 2 retouchée : 80 %");
+    }
+
     #[test]
     fn dmx_output_window_forces_and_releases_channels() {
         let mut workspace = test_workspace();

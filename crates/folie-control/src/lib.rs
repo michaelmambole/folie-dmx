@@ -8,6 +8,7 @@
 pub mod color;
 pub mod command;
 pub mod completion;
+pub mod cue_edit;
 pub mod cues;
 pub mod effects;
 pub mod gels;
@@ -22,7 +23,7 @@ use std::sync::Arc;
 
 use folie_engine::{Command as EngineCommand, EngineHandle};
 use folie_fixture::{Attribute, Capability, CapabilityKind, FeatureGroup, FixtureId, ParamKey, Parameter, Patch, PatchError, Target};
-use folie_show::{Effect, Group, Preset, Show};
+use folie_show::{CueNumber, Effect, Group, Preset, Show};
 use thiserror::Error;
 
 use command::{Command, Item, Object, PageMove, Selection, SyntaxError, Value};
@@ -152,6 +153,7 @@ struct ProgrammerState {
     origins: HashMap<ParamKey, (FeatureGroup, u32)>,
     released: HashSet<ParamKey>,
     effects: Vec<Effect>,
+    loaded_cue: Option<(u32, CueNumber)>,
 }
 
 impl ProgrammerState {
@@ -192,6 +194,8 @@ pub struct Console {
     released: HashSet<ParamKey>,
     /// Effets qui tournent dans le programmer.
     effects: Vec<Effect>,
+    /// Dernière cue chargée (`At Cue 5`) : executor et numéro. `Update` la vise par défaut.
+    loaded_cue: Option<(u32, CueNumber)>,
     /// Blind : le programmer en cours est le programmer blind, qui ne sort pas ;
     /// le moteur garde le programmer live, et `stash` le tient pour la console.
     blind: bool,
@@ -225,6 +229,7 @@ impl Console {
             origins: HashMap::new(),
             released: HashSet::new(),
             effects: Vec::new(),
+            loaded_cue: None,
             blind: false,
             stash: ProgrammerState::default(),
             taps: effects::TapTempo::default(),
@@ -340,6 +345,7 @@ impl Console {
         self.origins.clear();
         self.released.clear();
         self.effects.clear();
+        self.loaded_cue = None;
         self.effects_changed();
         self.send_programmer(EngineCommand::ClearProgrammer);
     }
@@ -358,6 +364,7 @@ impl Console {
             origins: std::mem::take(&mut self.origins),
             released: std::mem::take(&mut self.released),
             effects: std::mem::take(&mut self.effects),
+            loaded_cue: self.loaded_cue.take(),
         }
     }
 
@@ -366,6 +373,7 @@ impl Console {
         self.origins = state.origins;
         self.released = state.released;
         self.effects = state.effects;
+        self.loaded_cue = state.loaded_cue;
     }
 
     /// En blind, le programmer en cours est le programmer blind.
@@ -556,6 +564,15 @@ impl Console {
             Command::Block(number) => self.block_cue(number),
             Command::Unblock(number) => self.unblock_cue(number),
             Command::OffAll => Ok(self.off_all()),
+            Command::LoadCue { selection, executor, cue, tracking } => {
+                if let Some(selection) = &selection {
+                    self.execute_selection(selection)?;
+                }
+                let executor = executor.map(|x| self.resolve_executor(x));
+                let only = (!self.selection.is_empty()).then(|| self.selection.clone());
+                self.load_cue(executor, cue, tracking, only.as_deref())
+            }
+            Command::Update { executor, cue } => self.update_cue(executor.map(|x| self.resolve_executor(x)), cue),
             Command::SetTempo(bpm) => Ok(self.set_tempo(bpm)),
             Command::Clear => {
                 if self.selection.is_empty() {
@@ -921,12 +938,12 @@ mod tests {
         console
     }
 
-    fn settled(console: &Console) -> Snapshot {
+    pub(crate) fn settled(console: &Console) -> Snapshot {
         std::thread::sleep(Duration::from_millis(30));
         console.engine().snapshot()
     }
 
-    fn dmx(console: &Console, channel: u16) -> u8 {
+    pub(crate) fn dmx(console: &Console, channel: u16) -> u8 {
         settled(console).output[0].get(channel).unwrap()
     }
 
