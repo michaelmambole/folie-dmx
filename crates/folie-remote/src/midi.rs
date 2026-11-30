@@ -88,6 +88,8 @@ pub enum Target {
     /// Encodeur sans fin (valeur relative autour de 64) : un cran à droite, page suivante.
     PageEncoder,
     Blackout,
+    /// Fader général d'intensité.
+    GrandMaster,
     Group { number: u32 },
     Command { line: String },
 }
@@ -108,6 +110,7 @@ impl Target {
             Self::PagePrev => "Page précédente".into(),
             Self::PageEncoder => "Page (encodeur)".into(),
             Self::Blackout => "Blackout (bascule)".into(),
+            Self::GrandMaster => "Grand Master".into(),
             Self::Group { number } => format!("Groupe {number}"),
             Self::Command { line } => format!("Commande « {line} »"),
         }
@@ -282,6 +285,7 @@ fn action_for(target: &Target, value: f32, console: &Console) -> Option<Action> 
     Some(match target {
         Target::Fader { slot } => Action::Fader { executor: exec(*slot), level: value },
         Target::Flash { slot } => Action::Flash { executor: exec(*slot), pressed },
+        Target::GrandMaster => Action::GrandMaster { level: value },
         _ if !pressed => return None,
         Target::Press { slot } => Action::Press { executor: exec(*slot) },
         Target::Go { slot } => Action::Go { executor: Some(exec(*slot)) },
@@ -587,6 +591,7 @@ pub fn feedback(mappings: &[Mapping], console: &Console, snapshot: &Snapshot) ->
                 ((status.map_or(1.0, |s| s.level).clamp(0.0, 1.0) * 127.0).round() as u8, None)
             }
             Target::Blackout => (if snapshot.blackout { 127 } else { 0 }, None),
+            Target::GrandMaster => ((snapshot.grand_master.clamp(0.0, 1.0) * 127.0).round() as u8, None),
             target => match target.slot() {
                 Some(slot) => {
                     let executor = console.executor_at(slot);
@@ -608,6 +613,19 @@ pub fn feedback(mappings: &[Mapping], console: &Console, snapshot: &Snapshot) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un fader associé au Grand Master le règle, et reçoit sa valeur en retour.
+    #[test]
+    fn grand_master_on_a_midi_fader() {
+        let console = Console::new(folie_engine::spawn(Default::default(), Vec::new()));
+        assert_eq!(action_for(&Target::GrandMaster, 0.25, &console), Some(Action::GrandMaster { level: 0.25 }));
+        assert_eq!(action_for(&Target::GrandMaster, 0.0, &console), Some(Action::GrandMaster { level: 0.0 }), "0 est une valeur");
+        console.set_grand_master(0.5);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let control = Control::Cc { channel: 0, number: 7 };
+        let mappings = [Mapping { control, target: Target::GrandMaster }];
+        assert_eq!(feedback(&mappings, &console, &console.engine().snapshot()), [(control, 64, None)]);
+    }
 
     #[test]
     fn decodes_notes_cc_and_system_messages() {

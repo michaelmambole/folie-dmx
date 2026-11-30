@@ -57,6 +57,9 @@ struct Settings {
     /// Paire de sorties de la pré-écoute : 0 pour 1-2, 1 pour 3-4…
     #[serde(default)]
     sound_preview_pair: u32,
+    /// Grand Master (0 à 1) ; absent : 100 %. Gardé avec la machine, pas dans le show.
+    #[serde(default)]
+    grand_master: Option<f32>,
 }
 
 /// Réglages de la sortie Art-Net : chaque univers utilisé par le patch part sur sa
@@ -367,6 +370,15 @@ impl Storage {
 
     pub fn set_sound_preview_pair(&self, pair: u32) {
         self.update_settings(|s| s.sound_preview_pair = pair);
+    }
+
+    /// Grand Master à la dernière fermeture, de 0 à 1.
+    pub fn grand_master(&self) -> f32 {
+        self.settings().grand_master.filter(|g| g.is_finite()).map_or(1.0, |g| g.clamp(0.0, 1.0))
+    }
+
+    pub fn set_grand_master(&self, level: f32) {
+        self.update_settings(|s| s.grand_master = (level < 1.0).then_some(level));
     }
 
     pub fn midi(&self) -> folie_remote::midi::MidiSettings {

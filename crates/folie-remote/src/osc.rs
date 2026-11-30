@@ -7,13 +7,14 @@
 //! /folie/go   /folie/back      executor sélectionné
 //! /folie/page 2   /folie/page/next   /folie/page/prev
 //! /folie/blackout 1            1, 0, ou sans valeur pour basculer
+//! /folie/gm 0.8                Grand Master (0 à 1)
 //! /folie/offall   /folie/group 3   /folie/cmd "Fixture 1 At 50"
 //! ```
 //!
 //! Une touche (go, back, off, press…) agit à l'appui : une valeur nulle (le relâchement
 //! d'un bouton TouchOSC) est ignorée. Les clients reçoivent en retour, sur leur port de
 //! retour, les mêmes adresses : `/folie/exec/N/fader`, `/name`, `/cue`, `/on`, et
-//! `/folie/page`, `/folie/page/name`, `/folie/blackout`.
+//! `/folie/page`, `/folie/page/name`, `/folie/blackout`, `/folie/gm`.
 //!
 //! Reaper (surface de contrôle OSC, fichier « Default ») annonce le marqueur qu'il vient de
 //! passer : `/lastmarker/number/str "3"`. Si on le demande, le marqueur 3 fait Goto Cue 3
@@ -72,6 +73,7 @@ enum Command {
     Page(u32),
     PageStep(i32),
     Blackout(Option<bool>),
+    GrandMaster(f32),
     Group(u32),
     Line(String),
     /// Marqueur passé par Reaper (son numéro).
@@ -119,6 +121,7 @@ fn parse(message: &OscMessage) -> Option<Command> {
         ["folie", "page", "next"] => pressed.then_some(Command::PageStep(1)),
         ["folie", "page", "prev"] => pressed.then_some(Command::PageStep(-1)),
         ["folie", "blackout"] => Some(Command::Blackout(number(arg).map(|v| v > 0.0))),
+        ["folie", "gm"] | ["folie", "grandmaster"] => Some(Command::GrandMaster(number(arg)?.clamp(0.0, 1.0))),
         ["folie", "group"] => Some(Command::Group(number(arg)?.round() as u32)),
         ["folie", "sound", "off"] => pressed.then_some(Command::SoundOff(None)),
         ["folie", "sound", n] => pressed.then_some(Command::Sound(n.parse().ok()?)),
@@ -162,6 +165,7 @@ impl Command {
             Self::Page(page) => Action::Page { page },
             Self::PageStep(step) => Action::Page { page: console.page().saturating_add_signed(step).max(1) },
             Self::Blackout(on) => Action::Blackout { on: on.unwrap_or(!console.engine().snapshot().blackout) },
+            Self::GrandMaster(level) => Action::GrandMaster { level },
             Self::Group(number) => Action::Group { number },
             Self::Line(line) => Action::Command { line },
             Self::Marker(number) if markers => Action::Command { line: format!("Goto Cue {number}") },
@@ -390,6 +394,7 @@ fn feedback(console: &Console, snapshot: &Snapshot) -> Vec<(String, OscType)> {
     out.push(("/folie/page".into(), OscType::Int(page as i32)));
     out.push(("/folie/page/name".into(), OscType::String(console.page_name(page).to_string())));
     out.push(("/folie/blackout".into(), OscType::Int(snapshot.blackout as i32)));
+    out.push(("/folie/gm".into(), OscType::Float(snapshot.grand_master)));
     out.push(("/folie/blind".into(), OscType::Int(console.blind() as i32)));
     out.push(("/folie/tempo".into(), OscType::Float((console.tempo() * 10.0).round() / 10.0)));
     out
@@ -422,6 +427,9 @@ mod tests {
         assert_eq!(parse(&message("/folie/exec/21/go", vec![])), None, "20 places par page");
         assert_eq!(parse(&message("/folie/page", vec![OscType::Int(2)])), Some(Command::Page(2)));
         assert_eq!(parse(&message("/folie/blackout", vec![])), Some(Command::Blackout(None)));
+        assert_eq!(parse(&message("/folie/gm", vec![OscType::Float(0.5)])), Some(Command::GrandMaster(0.5)));
+        assert_eq!(parse(&message("/folie/grandmaster", vec![OscType::Int(3)])), Some(Command::GrandMaster(1.0)), "borné");
+        assert_eq!(parse(&message("/folie/gm", vec![])), None, "une valeur est nécessaire");
         assert_eq!(
             parse(&message("/folie/cmd", vec![OscType::String("Go".into())])),
             Some(Command::Line("Go".into()))

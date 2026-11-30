@@ -16,6 +16,8 @@ pub struct State {
     page: u32,
     page_name: String,
     blackout: bool,
+    /// Grand Master, de 0 à 1.
+    grand_master: f32,
     /// Les commandes vont au programmer blind (rien ne part sur scène).
     blind: bool,
     /// Tempo des chenillards et des effets.
@@ -166,6 +168,7 @@ pub fn build(console: &Console, snapshot: &Snapshot, show_name: &str) -> State {
         page,
         page_name: console.page_name(page).to_string(),
         blackout: snapshot.blackout,
+        grand_master: snapshot.grand_master,
         blind: console.blind(),
         tempo: (console.tempo() * 10.0).round() / 10.0,
         programmer: console.programmer().keys().map(|k| k.fixture).collect::<std::collections::BTreeSet<_>>().len(),

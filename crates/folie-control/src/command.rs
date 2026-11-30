@@ -17,6 +17,7 @@
 //! At Cue 5   At Cue 5 Tracking   At Executor 3 Cue 5   Update   Update Cue 5
 //! Sound 3   Sound 3 Off   Sound 3 Off Fade 2   Sound Off
 //! Cue 3 Follow   Cue 3 Wait 2   Cue 3 Go
+//! GrandMaster At 80   GrandMaster At + 10
 //! ```
 //!
 //! Les mots-clés sont insensibles à la casse et s'abrègent tant qu'il n'y a
@@ -68,12 +69,16 @@ pub enum Keyword {
     Update,
     Tracking,
     Follow,
+    GrandMaster,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
-/// « fi », « p » et « b » restent Fixture, Preset et Back malgré Fix, Page et Block.
-pub(crate) const ALIASES: [(&str, Keyword); 8] = [
+/// « fi », « p » et « b » restent Fixture, Preset et Back malgré Fix, Page et Block ;
+/// « gr » reste Group malgré GrandMaster, qui s'abrège « gm ».
+pub(crate) const ALIASES: [(&str, Keyword); 10] = [
     ("g", Keyword::Group),
+    ("gr", Keyword::Group),
+    ("gm", Keyword::GrandMaster),
     ("exec", Keyword::Executor),
     ("t", Keyword::Thru),
     ("eff", Keyword::Effect),
@@ -83,7 +88,7 @@ pub(crate) const ALIASES: [(&str, Keyword); 8] = [
     ("o", Keyword::Off),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 36] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 37] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -120,6 +125,7 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 36] = [
     ("update", Keyword::Update),
     ("tracking", Keyword::Tracking),
     ("follow", Keyword::Follow),
+    ("grandmaster", Keyword::GrandMaster),
 ];
 
 impl Keyword {
@@ -161,6 +167,7 @@ impl Keyword {
             Self::Update => "Update",
             Self::Tracking => "Tracking",
             Self::Follow => "Follow",
+            Self::GrandMaster => "GrandMaster",
         }
     }
 
@@ -346,6 +353,8 @@ pub enum Command {
     Update { executor: Option<ExecutorRef>, cue: Option<CueNumber> },
     /// `Cue 3 Follow`, `Cue 3 Wait 2`, `Cue 3 Go` : départ de la cue après la précédente.
     Trigger(CueNumber, CueTrigger),
+    /// `GrandMaster At 80`, `GrandMaster At + 10` : le fader général d'intensité.
+    GrandMaster(Value),
 }
 
 struct Parser {
@@ -695,6 +704,13 @@ impl Parser {
                 };
                 Command::Trigger(number, trigger)
             }
+            Some(Token::Keyword(Keyword::GrandMaster)) => {
+                self.position += 1;
+                if !self.eat(Keyword::At) {
+                    return Err(SyntaxError("GrandMaster At <0 à 100> attendu".into()));
+                }
+                Command::GrandMaster(self.value()?)
+            }
             Some(Token::Keyword(Keyword::Update)) => {
                 self.position += 1;
                 let executor = self.optional_executor()?;
@@ -845,6 +861,17 @@ mod tests {
             }
         }
         assert!(examples > 50, "{examples} exemples seulement");
+    }
+
+    #[test]
+    fn grand_master() {
+        assert_eq!(parse("GrandMaster At 80").unwrap(), Command::GrandMaster(Value::Percent(80.0)));
+        assert_eq!(parse("grandm at full").unwrap(), Command::GrandMaster(Value::Percent(100.0)));
+        assert_eq!(parse("gm at 50").unwrap(), Command::GrandMaster(Value::Percent(50.0)));
+        assert!(matches!(parse("gr 2").unwrap(), Command::Select { .. }), "gr reste Group");
+        assert_eq!(parse("GrandMaster At - 10").unwrap(), Command::GrandMaster(Value::Relative(-10.0)));
+        assert!(parse("GrandMaster 80").is_err());
+        assert!(parse("GrandMaster At 120").is_err());
     }
 
     #[test]

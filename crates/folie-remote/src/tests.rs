@@ -379,6 +379,30 @@ fn phone_sees_follow_and_wait_countdown() {
     frames(&server, &mut console, |c, _| c.engine().snapshot().executors[&1].cue == Some(1));
 }
 
+/// Le Grand Master : réglé du téléphone (code régie), refusé au code lecture, renvoyé dans l'état.
+#[test]
+fn phone_sets_the_grand_master() {
+    let mut console = console();
+    let server = RemoteServer::start(0, "4821", "1357", || {}).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (mut full, mut playback) = rt.block_on(async { (phone(server.port(), "4821").await, phone(server.port(), "1357").await) });
+    rt.block_on(next_json(&mut full));
+    rt.block_on(next_json(&mut playback));
+    frames(&server, &mut console, |_, _| server.clients() == 2);
+    rt.block_on(send(&mut playback, json!({"type": "grand_master", "level": 0.1})));
+    rt.block_on(send(&mut full, json!({"type": "grand_master", "level": 0.4})));
+    frames(&server, &mut console, |c, _| c.engine().snapshot().grand_master < 1.0);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!((console.engine().snapshot().grand_master - 0.4).abs() < 1e-6, "le code lecture ne touche pas au Grand Master");
+    let state = loop {
+        let state = rt.block_on(next_json(&mut full));
+        if state["type"] == "state" && state["grand_master"].as_f64().is_some_and(|v| v < 1.0) {
+            break state;
+        }
+    };
+    assert!((state["grand_master"].as_f64().unwrap() - 0.4).abs() < 1e-6);
+}
+
 #[test]
 fn stopping_the_server_frees_the_port() {
     let server = RemoteServer::start(0, "1", "2", || {}).unwrap();

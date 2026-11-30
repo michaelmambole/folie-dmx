@@ -56,6 +56,9 @@ pub enum Command {
     /// Oublie toutes les valeurs saisies : les fixtures reviennent à leurs valeurs par défaut.
     ClearProgrammer,
     Blackout(bool),
+    /// Grand Master, de 0 à 1 : multiplie toutes les intensités (programmer compris).
+    /// Le Blackout coupe par-dessus.
+    SetGrandMaster(f32),
     /// Remplace les séquences jouées par les executors (après toute modification du show).
     SetSequences(Arc<Sequences>),
     /// Cue suivante de l'executor.
@@ -128,6 +131,8 @@ impl Default for EngineConfig {
 pub struct Snapshot {
     pub frame: u64,
     pub blackout: bool,
+    /// Grand Master, de 0 à 1 (1 : les intensités sortent telles quelles).
+    pub grand_master: f32,
     pub patch: Arc<Patch>,
     /// Valeurs saisies sur les fixtures. Ce qui n'y figure pas reste à sa valeur par défaut.
     pub attributes: HashMap<ParamKey, u16>,
@@ -261,6 +266,7 @@ impl Engine {
             output: vec![Universe::new(); universes],
             output_names: outputs.iter().map(|b| b.output.name().to_string()).collect(),
             tempo: 120.0,
+            grand_master: 1.0,
             ..Default::default()
         };
         // L'interface peut lire l'état avant la première trame : il doit déjà être complet.
@@ -343,6 +349,9 @@ impl Engine {
                     self.state.channel_overrides.iter_mut().for_each(|o| o.fill(None));
                 }
                 Command::Blackout(on) => self.state.blackout = on,
+                Command::SetGrandMaster(level) => {
+                    self.state.grand_master = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
+                }
                 Command::SetSequences(sequences) => {
                     self.playbacks.retain(|executor, _| sequences.contains_key(executor));
                     for (executor, cues) in sequences.iter() {
@@ -765,10 +774,33 @@ impl Engine {
         if state.blackout {
             return;
         }
+        // Grand Master : les intensités seulement, à la toute fin. Une intensité que rien ne
+        // tient mais dont la valeur par défaut n'est pas nulle baisse aussi (sortie normale).
+        let master = state.grand_master;
+        let guest_values = if master < 1.0 {
+            let scale = |v: u16| (v as f32 * master).round() as u16;
+            for (key, value) in values.iter_mut() {
+                if Self::is_intensity(&state.patch, key) {
+                    *value = scale(*value);
+                }
+            }
+            let guest = values.clone();
+            for fixture in state.patch.fixtures() {
+                for (parameter, p) in fixture.mode().parameters.iter().enumerate() {
+                    let key = ParamKey { fixture: fixture.id, parameter };
+                    if p.attribute == Attribute::Dimmer && p.default > 0 {
+                        values.entry(key).or_insert_with(|| scale(p.default));
+                    }
+                }
+            }
+            Some(guest)
+        } else {
+            None
+        };
         state.patch.render(&values, &mut state.output);
         // Invité : seulement ce que Folie tient. Une valeur absente de `values` est un
         // paramètre que ni le programmer, ni ses effets, ni un executor allumé ne touche.
-        state.patch.render_only(&values, &mut state.guest_output);
+        state.patch.render_only(guest_values.as_ref().unwrap_or(&values), &mut state.guest_output);
         for (out, overrides) in state.output.iter_mut().zip(&state.channel_overrides) {
             force(out, overrides);
         }
@@ -1464,6 +1496,52 @@ mod tests {
         engine.send(Command::Go(1));
         wait(30);
         assert_eq!(status().cue, Some(2));
+        engine.shutdown();
+    }
+
+    /// Grand Master à 50 % : le dimmer (programmer et executor) sort à moitié, le pan ne
+    /// bouge pas ; le Blackout coupe par-dessus, et à 100 % tout revient.
+    #[test]
+    fn grand_master_scales_intensity_only() {
+        use folie_fixture::{FixtureId, PatchedFixture, ofl};
+
+        let json = include_str!("../../../library/martin/rush-mh-6-wash.json");
+        let mh6 = Arc::new(ofl::parse(json, "martin/rush-mh-6-wash", "Martin").unwrap());
+        let mut patch = Patch::default();
+        for (id, address) in [(1, 1), (2, 15)] {
+            let fixture = PatchedFixture { id: FixtureId(id), name: "MH6".into(), fixture_type: mh6.clone(), mode: 0, universe: 0, address };
+            patch.add(fixture).unwrap();
+        }
+        let key = |fixture, parameter| ParamKey { fixture: FixtureId(fixture), parameter };
+        let cue = CueState { values: HashMap::from([(key(2, 1), 0xFFFF)]), ..Default::default() };
+        let last = Arc::new(StdMutex::new(None));
+        let engine = spawn(
+            EngineConfig { universes: 1, rate_hz: 200.0 },
+            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())), guest: false }],
+        );
+        let out = |channel| {
+            std::thread::sleep(Duration::from_millis(30));
+            last.lock().unwrap().as_ref().unwrap().get(channel).unwrap()
+        };
+        engine.send(Command::SetPatch(Arc::new(patch)));
+        engine.send(Command::SetSequences(Arc::new(HashMap::from([(1, Arc::new(vec![cue]))]))));
+        engine.send(Command::SetAttribute { key: key(1, 1), value: 0xC800 });
+        engine.send(Command::SetAttribute { key: key(1, 8), value: 0xC800 });
+        engine.send(Command::Go(1));
+        assert_eq!((out(2), out(10), out(16)), (0xC8, 0xC8, 0xFF));
+        assert_eq!(engine.snapshot().grand_master, 1.0, "à fond au départ");
+
+        engine.send(Command::SetGrandMaster(0.5));
+        assert_eq!((out(2), out(10), out(16)), (0x64, 0xC8, 0x80), "dimmers à moitié, pan intact");
+        assert_eq!(engine.snapshot().grand_master, 0.5);
+        assert_eq!(engine.snapshot().stage[&key(2, 1)], 0xFFFF, "la scène vue par la console ne change pas");
+        engine.send(Command::Blackout(true));
+        assert_eq!(out(16), 0, "le Blackout coupe par-dessus");
+        engine.send(Command::Blackout(false));
+        engine.send(Command::SetGrandMaster(0.0));
+        assert_eq!((out(2), out(10), out(16)), (0, 0xC8, 0));
+        engine.send(Command::SetGrandMaster(2.0));
+        assert_eq!(out(16), 0xFF, "borné à 100 %");
         engine.shutdown();
     }
 }

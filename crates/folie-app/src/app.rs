@@ -297,6 +297,16 @@ pub struct FolieApp {
     monitor_guest: bool,
     selected: Option<u16>,
     rate: RateMeter,
+    /// Grand Master : valeur enregistrée dans les réglages, dernière valeur vue et depuis quand.
+    grand_master: GrandMasterMemory,
+}
+
+/// Le Grand Master se règle de partout (barre du haut, ligne de commande, OSC, MIDI,
+/// télécommande) : on l'enregistre une fois qu'il ne bouge plus depuis une seconde.
+struct GrandMasterMemory {
+    saved: f32,
+    seen: f32,
+    since: Instant,
 }
 
 impl FolieApp {
@@ -322,6 +332,10 @@ impl FolieApp {
         let sound_preview_output = storage.sound_preview_output();
         let sound_preview_pair = storage.sound_preview_pair();
         let sound_settings = storage.sound();
+        let grand_master = storage.grand_master();
+        if grand_master < 1.0 {
+            console.set_grand_master(grand_master);
+        }
         let mut app = Self {
             snapshot: console.engine().snapshot(),
             console,
@@ -380,6 +394,7 @@ impl FolieApp {
             monitor_guest: false,
             selected: None,
             rate: RateMeter { since: Instant::now(), frame: 0, hz: 0.0 },
+            grand_master: GrandMasterMemory { saved: grand_master, seen: grand_master, since: Instant::now() },
         };
         app.refresh_ports();
         // Les tests ne doivent jamais ouvrir l'interface réelle branchée sur la machine.
@@ -433,6 +448,18 @@ impl FolieApp {
     fn patch_changed(&mut self) {
         self.console.patch_changed();
         self.channel_labels = channel_labels(&self.console.show.patch);
+    }
+
+    /// Enregistre le Grand Master dans les réglages quand il s'est posé.
+    fn remember_grand_master(&mut self) {
+        let level = self.snapshot.grand_master;
+        let memory = &mut self.grand_master;
+        if level != memory.seen {
+            (memory.seen, memory.since) = (level, Instant::now());
+        } else if level != memory.saved && memory.since.elapsed() >= Duration::from_secs(1) {
+            memory.saved = level;
+            self.file.storage.set_grand_master(level);
+        }
     }
 
     fn toggle_blackout(&mut self) {
@@ -663,10 +690,39 @@ impl FolieApp {
         if ui.add(button).on_hover_text(help).clicked() {
             self.toggle_blackout();
         }
+        self.grand_master_fader(ui);
         // GO principal, sur l'executor sélectionné (Espace).
         ui.separator();
         if let Some(result) = crate::playback_ui::main_go(ui, &mut self.console, false) {
             self.command_line.report(result);
+        }
+    }
+
+    /// Grand Master : « GM » et une réglette, verte à 100 %, ambre en dessous.
+    /// Double-clic : retour à 100 %.
+    fn grand_master_fader(&mut self, ui: &mut egui::Ui) {
+        let level = self.snapshot.grand_master;
+        let color = if level < 1.0 { theme::EXECUTOR } else { theme::GO };
+        let label = ui.label(RichText::new("GM").family(theme::medium()).color(color));
+        let mut percent = (level * 100.0).round();
+        let response = ui
+            .scope(|ui| {
+                ui.visuals_mut().selection.bg_fill = color.gamma_multiply(0.8);
+                ui.spacing_mut().slider_width = 90.0;
+                ui.add(egui::Slider::new(&mut percent, 0.0..=100.0).show_value(false).trailing_fill(true))
+            })
+            .inner
+            .labelled_by(label.id)
+            .on_hover_text("Grand Master : toutes les intensités de la sortie (commande GrandMaster At 80). Double-clic ou Option-clic : 100 %");
+        ui.label(RichText::new(format!("{percent:.0} %")).monospace().size(12.0).color(color));
+        // Le curseur d'egui ne capte que le glissé : le double-clic se lit sur le pointeur.
+        let (alt, double) = ui.input(|i| (i.modifiers.alt, i.pointer.button_double_clicked(egui::PointerButton::Primary)));
+        let reset = (double && response.hovered()) || (alt && (response.changed() || response.dragged()));
+        let wanted = if reset { 100.0 } else { percent };
+        if wanted != (level * 100.0).round() {
+            self.console.set_grand_master(wanted / 100.0);
+            // Affiché tout de suite, sans attendre la trame suivante du moteur.
+            self.snapshot.grand_master = wanted / 100.0;
         }
     }
 
@@ -767,6 +823,7 @@ impl eframe::App for FolieApp {
             self.command_line.feedback = Some((true, format!("{name} reconnectée")));
         }
         self.rate.update(self.snapshot.frame);
+        self.remember_grand_master();
         self.follow_patch_universes();
         // Les macros en cours avancent à chaque image (leurs « Wait » comptent ici).
         for result in self.console.tick_macros(Instant::now()) {
@@ -2838,6 +2895,43 @@ mod tests {
             .build_eframe(move |cc| FolieApp::new(cc, storage));
         harness.run_steps(2);
         harness
+    }
+
+    /// Fader GM de la barre du haut : il baisse le dimmer, passe en ambre, est gardé dans
+    /// les réglages et retrouvé au lancement suivant ; double-clic : 100 %.
+    #[test]
+    fn grand_master_in_the_top_bar() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = harness(Storage::at(dir.path()));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 1);
+        command(&mut harness, "Fixture 1 At 100");
+        assert_eq!(output(&harness, 2), 255);
+        harness.get_by_role_and_label(Role::Slider, "GM").set_value_accesskit(40.0);
+        settle(&mut harness);
+        assert_eq!(output(&harness, 2), 102, "40 % de 255");
+        harness.get_by_label("40 %");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("grand-master.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        // Posé depuis plus d'une seconde : enregistré.
+        std::thread::sleep(Duration::from_millis(1100));
+        harness.run_steps(2);
+        assert_eq!(Storage::at(dir.path()).grand_master(), 0.4);
+        drop(harness);
+        let mut harness = self::harness(Storage::at(dir.path()));
+        settle(&mut harness);
+        assert_eq!(harness.state().snapshot.grand_master, 0.4, "retrouvé au lancement");
+        // Les deux clics dans la même image (le harnais espace sinon ses événements de 0,25 s).
+        let at = harness.get_by_role_and_label(Role::Slider, "GM").rect().center();
+        harness.hover_at(at);
+        harness.run_steps(1);
+        for pressed in [true, false, true, false] {
+            let click = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            harness.input_mut().events.push(click);
+        }
+        settle(&mut harness);
+        assert_eq!(harness.state().snapshot.grand_master, 1.0, "double-clic : 100 %");
     }
 
     /// Colonne « départ » de la fenêtre Cues : cue 2 en Follow, cue 3 en Wait, puis Go :

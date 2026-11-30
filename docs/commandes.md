@@ -173,6 +173,30 @@ une cue en Follow derrière une autre en Follow s'enchaîne aussi. Un Back, un O
 Flash l'arrêtent. Un Go pendant l'attente passe tout de suite à la cue suivante. La fenêtre
 Cues, la carte de l'executor et la télécommande montrent le compte à rebours.
 
+## Grand Master
+
+Le Grand Master est le fader général d'intensité, dans la barre du haut (« GM ») :
+
+- il baisse tous les dimmers de la sortie, programmer compris ;
+- il ne touche ni aux couleurs, ni aux positions ;
+- le Blackout coupe par-dessus, quelle que soit sa valeur.
+
+| Commande | Effet |
+|---|---|
+| `GrandMaster At 80` | Grand Master à 80 % |
+| `GrandMaster At + 10` | 10 points de plus |
+| `GrandMaster At Full` | retour à 100 % |
+
+Double-clic sur le fader GM : retour à 100 %. Il se pilote aussi :
+
+- en OSC, `/folie/gm` de 0 à 1 ;
+- en MIDI, en l'associant dans la fenêtre MIDI ;
+- depuis la télécommande web, avec le code régie.
+
+Sa valeur est gardée dans les réglages de l'ordinateur, pas dans le show : un show ouvert
+sur une autre machine ne sort pas plus sombre que prévu. En dessous de 100 %, « GM » passe
+en ambre dans la barre du haut.
+
 ## Macros
 
 | Commande | Effet |
@@ -223,7 +247,8 @@ les autres partent en Art-Net.
 | Mot | S'écrit aussi |
 |---|---|
 | Fixture | `fi` |
-| Group | `g` |
+| Group | `g`, `gr` |
+| GrandMaster | `gm` |
 | Preset | `p` |
 | Thru | `t` |
 | Back | `b` |

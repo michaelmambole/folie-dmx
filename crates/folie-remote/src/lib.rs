@@ -77,6 +77,10 @@ pub enum Action {
     Blackout {
         on: bool,
     },
+    /// Grand Master, de 0 à 1.
+    GrandMaster {
+        level: f32,
+    },
     /// Goto Cue sur un executor (`None` : le sélectionné) ; numéro tel qu'écrit (« 3 », « 2.5 »).
     Goto {
         executor: Option<u32>,
@@ -113,7 +117,7 @@ impl Action {
 
     /// Gestes continus : on ne les annonce pas sur la ligne de commande de la console.
     fn quiet(&self) -> bool {
-        matches!(self, Self::Fader { .. } | Self::Flash { .. } | Self::Tap)
+        matches!(self, Self::Fader { .. } | Self::Flash { .. } | Self::Tap | Self::GrandMaster { .. })
     }
 
     fn apply(self, console: &mut Console) -> Result<Outcome, CommandError> {
@@ -135,6 +139,7 @@ impl Action {
                 console.engine().send(EngineCommand::Blackout(on));
                 Ok(info(if on { "Blackout" } else { "Fin du blackout" }))
             }
+            Self::GrandMaster { level } => Ok(console.set_grand_master(level)),
             Self::Goto { executor, cue } => match cue.parse() {
                 Ok(number) => console.goto_on(executor, number),
                 Err(_) => Err(CommandError::from(folie_control::command::SyntaxError(format!("numéro de cue illisible : {cue}")))),

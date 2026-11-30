@@ -555,6 +555,10 @@ impl Console {
             Command::Off(executor) => self.off(executor.map(|x| self.resolve_executor(x))),
             Command::Goto(number) => self.goto(number),
             Command::Trigger(number, trigger) => self.set_cue_trigger(number, trigger),
+            Command::GrandMaster(value) => Ok(self.set_grand_master(match value {
+                Value::Percent(p) => p / 100.0,
+                Value::Relative(delta) => self.engine.snapshot().grand_master + delta / 100.0,
+            })),
             Command::SelectExecutor(executor) => Ok(self.select_executor(self.resolve_executor(executor))),
             Command::SetFader(executor, percent) => self.set_fader(self.resolve_executor(executor), percent),
             Command::ApplyEffect(number) => self.apply_effect(number),
@@ -592,6 +596,14 @@ impl Console {
                 Ok(Outcome::info("Sélection et programmer vidés"))
             }
         }
+    }
+
+    /// Grand Master, de 0 à 1 : toutes les intensités de la sortie, programmer compris.
+    /// Il n'appartient pas au show : l'interface le garde dans les réglages de la machine.
+    pub fn set_grand_master(&self, level: f32) -> Outcome {
+        let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
+        self.engine.send(EngineCommand::SetGrandMaster(level));
+        Outcome::info(format!("Grand Master à {:.0} %", level * 100.0))
     }
 
     /// Sélection tapée en ligne de commande : elle complète la précédente, sauf après une valeur.
@@ -1701,5 +1713,22 @@ mod tests {
         assert_eq!(settled(&c).executors[&1].cue, Some(2), "la cue 3, 0,2 s plus tard");
         run(&mut c, "Cue 3 Go");
         assert_eq!(c.show.sequences[&1].cues[&CueNumber::whole(3)].trigger, CueTrigger::Go);
+    }
+
+    /// `GrandMaster At 50` baisse la sortie des dimmers, pas le programmer lui-même ;
+    /// `At + 20` part de la valeur en cours ; Full le remet.
+    #[test]
+    fn grand_master_from_the_command_line() {
+        let mut c = console();
+        run(&mut c, "Fixture 1 At 100");
+        assert_eq!(dmx(&c, 2), 255);
+        assert_eq!(run(&mut c, "GrandMaster At 50").message, "Grand Master à 50 %");
+        assert_eq!(dmx(&c, 2), 128);
+        assert_eq!(dmx(&c, 1), 12, "le shutter n'est pas une intensité");
+        assert_eq!(c.programmer().values().next(), Some(&0xFFFF), "le programmer garde 100 %");
+        run(&mut c, "GrandMaster At + 20");
+        assert!((settled(&c).grand_master - 0.7).abs() < 1e-4);
+        run(&mut c, "GrandMaster At Full");
+        assert_eq!(dmx(&c, 2), 255);
     }
 }

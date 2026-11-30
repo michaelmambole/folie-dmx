@@ -35,6 +35,7 @@ fn target_kinds() -> Vec<(&'static str, Target)> {
         ("Page précédente", Target::PagePrev),
         ("Page (encodeur)", Target::PageEncoder),
         ("Blackout", Target::Blackout),
+        ("Grand Master", Target::GrandMaster),
         ("Groupe", Target::Group { number: 1 }),
         ("Ligne de commande", Target::Command { line: String::new() }),
     ]

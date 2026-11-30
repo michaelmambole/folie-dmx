@@ -47,6 +47,11 @@ body.blind .blind-note { display: block; }
 body.blind .cmd input { border-color: var(--sel); }
 .tempo { justify-content: space-between; }
 .tempo b { font-size: 18px; }
+/* Grand Master : réglette sur toute la largeur, ambre sous 100 %. */
+.gm input { flex: 1; min-width: 0; accent-color: var(--go); height: 32px; }
+.gm b { min-width: 52px; text-align: right; }
+.gm.low span, .gm.low b { color: var(--exec); }
+.gm.low input { accent-color: var(--exec); }
 #tap { min-width: 96px; min-height: 48px; font-weight: 700; }
 .prog { font-size: 13px; color: var(--muted); margin: 0 2px 8px; }
 .prog b { color: var(--prog); }
@@ -192,6 +197,11 @@ body.playback .badge { display: inline-block; }
       <button id="off-all" class="full-only">Tout éteindre</button>
     </div>
     <div class="faders" id="faders"></div>
+    <div class="bar gm full-only" id="gm-bar">
+      <span class="muted">GM</span>
+      <input type="range" id="gm" min="0" max="100" step="1" value="100" aria-label="Grand Master">
+      <b class="mono" id="gm-value">100 %</b>
+    </div>
     <div class="bar tempo full-only">
       <span class="muted">Tempo <b class="mono" id="tempo">120</b> BPM</span>
       <button id="tap" aria-label="Taper le tempo">Tap</button>
@@ -414,6 +424,22 @@ function fader(x) {
   return f;
 }
 
+// Grand Master : envoyé à chaque mouvement ; tant qu'on le tient, l'état reçu ne le
+// déplace pas sous le doigt.
+let gmHeld = false;
+const gmShow = (percent) => {
+  $("gm-value").textContent = percent + " %";
+  $("gm-bar").classList.toggle("low", percent < 100);
+};
+$("gm").addEventListener("pointerdown", () => { gmHeld = true; });
+$("gm").addEventListener("pointerup", () => { gmHeld = false; });
+$("gm").addEventListener("pointercancel", () => { gmHeld = false; });
+$("gm").addEventListener("input", () => {
+  gmShow(Number($("gm").value));
+  send({ type: "grand_master", level: Number($("gm").value) / 100 });
+});
+$("gm").addEventListener("dblclick", () => { $("gm").value = 100; gmShow(100); send({ type: "grand_master", level: 1 }); });
+
 // Cartes reconstruites seulement quand leur forme change ; sinon on met à jour le texte
 // (un fader qu'on tient ne doit pas être remplacé sous le doigt).
 const cards = new Map();
@@ -517,6 +543,11 @@ function render() {
   $("blind").classList.toggle("on", state.blind);
   document.body.classList.toggle("blind", state.blind);
   $("tempo").textContent = state.tempo.toFixed(1).replace(/\.0$/, "");
+  if (!gmHeld) {
+    const percent = Math.round(state.grand_master * 100);
+    $("gm").value = percent;
+    gmShow(percent);
+  }
   const n = state.programmer;
   $("prog").innerHTML = "";
   $("prog").append(document.createTextNode((state.blind ? "Programmer blind : " : "Programmer : ")),
