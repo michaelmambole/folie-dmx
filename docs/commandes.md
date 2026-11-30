@@ -354,6 +354,17 @@ Hors de la ligne de commande :
 
 Sous Windows, Ctrl remplace Cmd et Alt remplace Option.
 
+## Copies de secours
+
+À chaque enregistrement (Cmd S), Folie garde une copie datée du show dans son dossier de
+données, dans `copies/<nom du show>/`. Il en garde les 10 plus récentes. Fichier >
+Copies de secours les liste par date et heure ; en choisir une la rouvre à la place du
+show. Elle reste à enregistrer : Cmd S remplace alors le show par cette version (et en fait
+une nouvelle copie). Les sons y gardent leur chemin complet.
+
+Ces copies s'ajoutent à la sauvegarde automatique toutes les 30 s, qui ne sert qu'à
+récupérer des modifications non enregistrées après un arrêt brutal.
+
 ## Ce qui manque par rapport à la grandMA2
 
 Pas encore d'Assign. Une seule valeur par

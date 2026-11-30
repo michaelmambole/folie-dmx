@@ -2932,6 +2932,37 @@ mod tests {
         harness
     }
 
+    /// Deux enregistrements : deux copies de secours ; Fichier > Copies de secours rouvre
+    /// la plus ancienne à la place du show, à enregistrer dans le show d'origine.
+    #[test]
+    fn reopen_a_backup_from_the_file_menu() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Concert.folie");
+        let mut harness = harness(Storage::at(&dir.path().join("donnees")));
+        command(&mut harness, "Tempo 100");
+        assert!(harness.state_mut().save_to(&path));
+        std::thread::sleep(Duration::from_millis(1100)); // une autre seconde, une autre copie
+        command(&mut harness, "Tempo 140");
+        assert!(harness.state_mut().save_to(&path));
+        let backups = harness.state().file.storage.backups(&path);
+        assert_eq!(backups.len(), 2);
+
+        harness.get_by_label("Fichier").click();
+        harness.run_steps(2);
+        harness.get_by_label("Copies de secours").click();
+        harness.run_steps(2);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("copies-de-secours.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label(&backups[1].label).click();
+        settle(&mut harness);
+        let app = harness.state();
+        assert_eq!(app.console.show.tempo, 100.0, "la version d'avant");
+        assert_eq!(app.file.path.as_deref(), Some(path.as_path()), "Enregistrer remplacera le show");
+        assert!(app.file.dirty);
+    }
+
     /// Clic droit sur une cue : « Vers la cue », Copier puis Déplacer ; la cue suivante
     /// garde son aspect.
     #[test]

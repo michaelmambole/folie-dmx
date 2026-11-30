@@ -20,11 +20,13 @@ const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O)
 const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 
 /// Action qui ferait perdre les modifications : on demande d'abord.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Pending {
     New,
     Open,
     Quit,
+    /// Rouvrir une copie de secours du show en cours.
+    Backup(PathBuf),
 }
 
 pub(super) struct FileState {
@@ -157,6 +159,10 @@ impl FolieApp {
                 if !problems.is_empty() {
                     self.file.report = Some(("Enregistré, mais des sons manquent".into(), problems));
                 }
+                // Copie horodatée dans le dossier de données (les 10 dernières sont gardées).
+                if let Err(err) = self.file.storage.write_backup(&show, &path, &jiff::Zoned::now()) {
+                    log::error!("copie de secours impossible : {err}");
+                }
                 self.file.saved = Some(show);
                 self.file.storage.set_last_show(Some(&path));
                 self.file.clear_autosave();
@@ -216,6 +222,7 @@ impl FolieApp {
                     self.open_path(&path);
                 }
             }
+            Pending::Backup(path) => self.open_backup(&path),
             Pending::Quit => {
                 // Rien n'est à récupérer : l'utilisateur a choisi.
                 self.file.clear_autosave();
@@ -223,6 +230,52 @@ impl FolieApp {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         }
+    }
+
+    /// Rouvre une copie de secours à la place du show : elle reste à enregistrer, et
+    /// Cmd-S remplace le show (pas la copie).
+    pub(super) fn open_backup(&mut self, backup: &Path) {
+        let original = self.file.path.clone();
+        match folie_show::load(backup, &self.library) {
+            Ok(loaded) => {
+                self.apply_show(loaded.show);
+                self.file.path = original;
+                self.file.saved = None;
+                self.file.dirty = true;
+                self.file.last_autosave = Instant::now();
+                let label = backup.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                self.command_line.feedback =
+                    Some((true, format!("Copie « {label} » rouverte : Enregistrer (Cmd S) remplace le show par cette version")));
+                if !loaded.warnings.is_empty() {
+                    self.file.report = Some(("Copie ouverte avec des avertissements".into(), loaded.warnings));
+                }
+            }
+            Err(err) => {
+                self.file.report = Some(("Ouverture de la copie impossible".into(), vec![err.to_string()]));
+            }
+        }
+    }
+
+    /// Sous-menu des copies de secours du show en cours.
+    fn backups_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let backups = self.file.path.as_deref().map(|p| self.file.storage.backups(p)).unwrap_or_default();
+        let help = format!(
+            "À chaque enregistrement, une copie datée part dans le dossier de données de Folie ; les {} dernières sont gardées",
+            crate::storage::BACKUPS_KEPT
+        );
+        if backups.is_empty() {
+            ui.add_enabled(false, egui::Button::new("Copies de secours")).on_disabled_hover_text(help);
+            return;
+        }
+        ui.menu_button("Copies de secours", |ui| {
+            ui.label(RichText::new("Rouvrir la version du").weak()).on_hover_text(help);
+            for backup in backups {
+                if ui.button(&backup.label).clicked() {
+                    self.request(ctx, Pending::Backup(backup.path));
+                    ui.close();
+                }
+            }
+        });
     }
 
     pub(super) fn file_menu(&mut self, ui: &mut egui::Ui) {
@@ -237,6 +290,7 @@ impl FolieApp {
             if item(ui, "Ouvrir…", &OPEN) {
                 self.request(&ctx, Pending::Open);
             }
+            self.backups_menu(ui, &ctx);
             ui.separator();
             if item(ui, "Enregistrer", &SAVE) {
                 self.save();
@@ -415,7 +469,7 @@ impl FolieApp {
             }
         }
 
-        if let Some(action) = self.file.pending {
+        if let Some(action) = self.file.pending.clone() {
             let mut choice = None;
             let response = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.heading("Modifications non enregistrées");

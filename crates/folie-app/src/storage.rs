@@ -11,6 +11,31 @@ use crate::workspace::{Layout, Workspace};
 
 const SETTINGS_FILE: &str = "settings.json";
 const AUTOSAVE_FILE: &str = "autosave.folie";
+/// Dossier des copies de secours, dans le dossier de données : un sous-dossier par show.
+const BACKUP_DIR: &str = "copies";
+/// Copies gardées par show.
+pub const BACKUPS_KEPT: usize = 10;
+
+/// Une copie de secours d'un show, faite à un enregistrement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backup {
+    pub path: PathBuf,
+    /// « 30/11/2026 14:03:12 ».
+    pub label: String,
+}
+
+/// Horodatage d'un nom de copie : « 2026-11-30 14-03-12 » (heure locale, triable, sans « : »).
+fn stamp(now: &jiff::Zoned) -> String {
+    now.strftime("%Y-%m-%d %H-%M-%S").to_string()
+}
+
+/// « 2026-11-30 14-03-12 » -> « 30/11/2026 14:03:12 ».
+fn stamp_label(stamp: &str) -> Option<String> {
+    let (date, time) = stamp.split_once(' ')?;
+    let [y, m, d]: [&str; 3] = date.split('-').collect::<Vec<_>>().try_into().ok()?;
+    let [h, min, s]: [&str; 3] = time.split('-').collect::<Vec<_>>().try_into().ok()?;
+    Some(format!("{d}/{m}/{y} {h}:{min}:{s}"))
+}
 
 #[derive(Default, Serialize, Deserialize)]
 struct Settings {
@@ -414,6 +439,47 @@ impl Storage {
         Some(Recovery { path, original: self.settings().autosave_of })
     }
 
+    /// Dossier des copies de secours d'un show (par son nom de fichier).
+    fn backup_dir(&self, show: &Path) -> Option<PathBuf> {
+        let stem = show.file_stem()?.to_string_lossy().into_owned();
+        Some(self.dir.as_ref()?.join(BACKUP_DIR).join(stem))
+    }
+
+    /// Copie horodatée du show qu'on vient d'enregistrer ; seules les
+    /// [`BACKUPS_KEPT`] plus récentes restent. Les sons y gardent leur chemin complet :
+    /// une copie se rouvre telle quelle.
+    pub fn write_backup(&self, show: &Show, path: &Path, now: &jiff::Zoned) -> Result<Option<PathBuf>, String> {
+        let Some(dir) = self.backup_dir(path) else { return Ok(None) };
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let file = dir.join(format!("{stem} {}.{}", stamp(now), folie_show::EXTENSION));
+        folie_show::save(show, &file).map_err(|e| e.to_string())?;
+        for old in self.backups(path).into_iter().skip(BACKUPS_KEPT) {
+            if let Err(err) = std::fs::remove_file(&old.path) {
+                log::warn!("ancienne copie non supprimée : {err}");
+            }
+        }
+        Ok(Some(file))
+    }
+
+    /// Copies de secours d'un show, la plus récente d'abord.
+    pub fn backups(&self, show: &Path) -> Vec<Backup> {
+        let Some(dir) = self.backup_dir(show) else { return Vec::new() };
+        let stem = show.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+        let mut backups: Vec<Backup> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == folie_show::EXTENSION))
+            .filter_map(|path| {
+                let name = path.file_stem()?.to_string_lossy().into_owned();
+                let label = stamp_label(name.strip_prefix(&stem)?.trim())?;
+                Some(Backup { path, label })
+            })
+            .collect();
+        backups.sort_by(|a, b| b.path.cmp(&a.path));
+        backups
+    }
+
     /// À appeler dès que plus rien n'est à récupérer (show enregistré, ou modifications abandonnées).
     pub fn clear_autosave(&self) {
         if let Some(path) = self.file(AUTOSAVE_FILE)
@@ -428,6 +494,30 @@ impl Storage {
 
 #[cfg(test)]
 mod tests {
+    /// Douze enregistrements : les dix dernières copies restent, la plus récente d'abord,
+    /// avec une date lisible ; un autre show a les siennes.
+    #[test]
+    fn backups_keep_the_last_ten() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        let show_path = dir.path().join("Concert.folie");
+        let mut show = Show::default();
+        for minute in 0..12 {
+            show.tempo = 100.0 + minute as f32;
+            let now: jiff::Zoned = format!("2026-11-30T14:{minute:02}:05[Europe/Paris]").parse().unwrap();
+            storage.write_backup(&show, &show_path, &now).unwrap();
+        }
+        let backups = storage.backups(&show_path);
+        assert_eq!(backups.len(), BACKUPS_KEPT);
+        assert_eq!(backups[0].label, "30/11/2026 14:11:05");
+        assert_eq!(backups[9].label, "30/11/2026 14:02:05");
+        assert!(backups[0].path.starts_with(dir.path().join("copies").join("Concert")));
+        let library = folie_fixture::Library::default();
+        assert_eq!(folie_show::load(&backups[0].path, &library).unwrap().show.tempo, 111.0);
+        assert!(storage.backups(&dir.path().join("Autre.folie")).is_empty());
+        assert!(Storage::disabled().write_backup(&show, &show_path, &jiff::Zoned::now()).unwrap().is_none());
+    }
+
     use super::*;
 
     #[test]
