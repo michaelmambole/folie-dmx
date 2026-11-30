@@ -218,14 +218,19 @@ fn consume_digit(ctx: &egui::Context, modifiers: Modifiers, digit: Key) -> bool 
     })
 }
 
+/// Rappel d'une disposition : Option-Cmd-chiffre sur Mac. Ailleurs Ctrl-Maj-chiffre, car
+/// Ctrl-Alt y vaut AltGr sur bien des claviers (AltGr-chiffre écrit ~, #, {…).
+pub(crate) const LAYOUT_MODIFIERS: Modifiers =
+    if cfg!(target_os = "macos") { Modifiers::COMMAND.plus(Modifiers::ALT) } else { Modifiers::COMMAND.plus(Modifiers::SHIFT) };
+
 impl FolieApp {
     /// Raccourcis valables dans toutes les fenêtres : chaque fenêtre système
     /// reçoit ses propres touches, il faut donc les traiter partout.
     pub(super) fn global_shortcuts(&mut self, ctx: &egui::Context) {
         self.file_shortcuts(ctx);
-        // ⌥⌘1 avant ⌘1 : egui accepte une touche Option en trop, ⌘1 avalerait ⌥⌘1.
+        // Dispositions avant fenêtres : egui accepte une touche en trop, ⌘1 avalerait ⌥⌘1.
         for slot in LAYOUT_SLOTS {
-            if consume_digit(ctx, Modifiers::COMMAND | Modifiers::ALT, layout_key(slot)) {
+            if consume_digit(ctx, LAYOUT_MODIFIERS, layout_key(slot)) {
                 self.recall_layout(slot);
             }
         }
@@ -342,7 +347,7 @@ impl FolieApp {
             let layouts: Vec<(u8, String)> =
                 self.windows.layouts.iter().map(|(slot, l)| (*slot, l.name.clone())).collect();
             for (slot, name) in &layouts {
-                let shortcut = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, layout_key(*slot));
+                let shortcut = KeyboardShortcut::new(LAYOUT_MODIFIERS, layout_key(*slot));
                 let current = self.windows.current_layout == Some(*slot);
                 let button = egui::Button::selectable(current, format!("{slot}. {name}"))
                     .shortcut_text(ui.ctx().format_shortcut(&shortcut));

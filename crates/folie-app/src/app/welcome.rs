@@ -22,7 +22,7 @@ const KEYS: [(&str, &str); 6] = [
 fn window_shortcut(kind: WindowKind) -> String {
     let Some(key) = kind.key() else { return "menu".into() };
     let digit = format!("{key:?}").trim_start_matches("Num").to_string();
-    if cfg!(target_os = "macos") { format!("Cmd {digit}") } else { format!("Ctrl {digit}") }
+    format!("{} {digit}", crate::theme::CMD)
 }
 
 /// Touche dessinée : texte à chasse fixe dans un cadre.

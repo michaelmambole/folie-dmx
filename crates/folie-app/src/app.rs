@@ -745,7 +745,7 @@ impl FolieApp {
             })
             .inner
             .labelled_by(label.id)
-            .on_hover_text("Grand Master : toutes les intensités de la sortie (commande GrandMaster At 80). Double-clic ou Option-clic : 100 %");
+            .on_hover_text(format!("Grand Master : toutes les intensités de la sortie (commande GrandMaster At 80). Double-clic ou {}-clic : 100 %", theme::ALT));
         ui.label(RichText::new(format!("{percent:.0} %")).monospace().size(12.0).color(color));
         // Le curseur d'egui ne capte que le glissé : le double-clic se lit sur le pointeur.
         let (alt, double) = ui.input(|i| (i.modifiers.alt, i.pointer.button_double_clicked(egui::PointerButton::Primary)));

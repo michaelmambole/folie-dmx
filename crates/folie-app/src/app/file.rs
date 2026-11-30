@@ -245,7 +245,7 @@ impl FolieApp {
                 self.file.last_autosave = Instant::now();
                 let label = backup.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 self.command_line.feedback =
-                    Some((true, format!("Copie « {label} » rouverte : Enregistrer (Cmd S) remplace le show par cette version")));
+                    Some((true, format!("Copie « {label} » rouverte : Enregistrer ({} S) remplace le show par cette version", theme::CMD)));
                 if !loaded.warnings.is_empty() {
                     self.file.report = Some(("Copie ouverte avec des avertissements".into(), loaded.warnings));
                 }

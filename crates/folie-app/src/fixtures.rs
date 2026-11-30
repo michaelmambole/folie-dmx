@@ -960,8 +960,10 @@ impl Row<'_> {
         let mut level = value as f32 / u16::MAX as f32;
         let text = if console.released().contains(&key) { "relâché".to_string() } else { self.value_text(value) };
         let help = match effect {
-            Some(e) if e.relative => "Effet relatif : glisser déplace le centre autour duquel il tourne · Option-clic : relâcher",
-            _ => "Glisser : régler (Maj : fin) · clic : placer · Option-clic : relâcher",
+            Some(e) if e.relative => {
+                format!("Effet relatif : glisser déplace le centre autour duquel il tourne · {}-clic : relâcher", theme::ALT)
+            }
+            _ => format!("Glisser : régler (Maj : fin) · clic : placer · {}-clic : relâcher", theme::ALT),
         };
         // Plage de l'effet, en clair derrière la valeur ; relative, elle suit la valeur de base.
         let band = effect.map(|e| {

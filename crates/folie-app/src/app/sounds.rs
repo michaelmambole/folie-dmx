@@ -462,7 +462,7 @@ impl FolieApp {
                 ui.horizontal(|ui| {
                     let whole = zoom.is_whole(duration);
                     let center = zoom.from + zoom.span / 2.0;
-                    if ui.add_enabled(zoom.span > WaveZoom::MIN_SPAN, egui::Button::new("Zoom avant").small()).on_hover_text("Ou Cmd + molette, ou pincer, sur la forme d'onde").clicked() {
+                    if ui.add_enabled(zoom.span > WaveZoom::MIN_SPAN, egui::Button::new("Zoom avant").small()).on_hover_text(format!("Ou {} + molette, ou pincer, sur la forme d'onde", theme::CMD)).clicked() {
                         zoom.zoom(2.0, center, duration);
                     }
                     if ui.add_enabled(!whole, egui::Button::new("Zoom arrière").small()).clicked() {
@@ -517,7 +517,7 @@ impl FolieApp {
                 let response = ui
                     .add(egui::Slider::new(&mut edited.gain_db, -60.0..=12.0).suffix(" dB").max_decimals(1))
                     .labelled_by(label.id)
-                    .on_hover_text("Option-clic ou double-clic : retour à 0 dB");
+                    .on_hover_text(format!("{}-clic ou double-clic : retour à 0 dB", theme::ALT));
                 // Retour à 0 dB comme sur un fader de console : double-clic ou Option-clic,
                 // et un cran à 0 dB quand on glisse.
                 // Le curseur d'egui ne capte que le glissé : le double-clic se lit sur le pointeur.

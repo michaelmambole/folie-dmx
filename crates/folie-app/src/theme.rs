@@ -6,6 +6,11 @@
 
 use std::sync::Arc;
 
+/// Nom de la touche de commande dans les textes d'aide : Cmd sur Mac, Ctrl ailleurs.
+pub const CMD: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+/// Nom de la touche Option sur Mac, Alt ailleurs.
+pub const ALT: &str = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
+
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke, TextStyle,
 };

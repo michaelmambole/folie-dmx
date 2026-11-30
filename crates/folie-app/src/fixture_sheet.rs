@@ -302,7 +302,7 @@ impl FixtureSheet {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Sélection").size(11.5).color(theme::MUTED));
             if console.selection().is_empty() {
-                ui.label(RichText::new("aucune · clic, glisser, Maj-clic, Cmd-clic").size(11.5).color(theme::MUTED));
+                ui.label(RichText::new(format!("aucune · clic, glisser, Maj-clic, {}-clic", theme::CMD)).size(11.5).color(theme::MUTED));
             } else {
                 crate::fixtures::selection_chips(ui, console.selection());
             }
