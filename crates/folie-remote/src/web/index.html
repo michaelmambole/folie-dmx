@@ -81,6 +81,7 @@ h2 { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: u
 .card .cue { font-size: 12px; min-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .cue.on { color: var(--exec); }
 .card .next { font-size: 11px; min-height: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .next.auto { color: var(--go); }
 .progress { height: 4px; border-radius: 2px; background: var(--s2); overflow: hidden; }
 .progress i { display: block; height: 100%; width: 0; background: var(--info); }
 
@@ -448,7 +449,9 @@ function card(x, withFader) {
   c.parts.cue.textContent = x.now;
   c.parts.cue.classList.toggle("on", x.on);
   const follows = x.follows ? (x.follows === "TC" ? "suit le TC" : "suit le " + x.follows) : "";
-  c.parts.next.textContent = [x.next ? "› " + x.next : "", follows].filter(Boolean).join(" · ");
+  // Cue suivante qui partira seule (Follow, Wait) : compte à rebours en vert.
+  c.parts.next.textContent = [x.next ? "› " + x.next : "", x.auto, follows].filter(Boolean).join(" · ");
+  c.parts.next.classList.toggle("auto", !!x.auto);
   c.parts.progress.firstChild.style.width = x.progress == null ? "0" : (x.progress * 100) + "%";
   if (withFader && !dragging.has(x.id)) {
     c.parts.fader.set(x.level);

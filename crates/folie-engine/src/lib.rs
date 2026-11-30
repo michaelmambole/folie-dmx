@@ -21,7 +21,7 @@ use folie_dmx::{CHANNELS_PER_UNIVERSE, DmxOutput, Universe};
 use folie_fixture::{Attribute, ParamKey, Patch};
 
 pub use effects::{EffectInstance, EffectLine, Rate, Waveform};
-pub use playback::{ChaserDirection, ChaserOptions, CueState, ExecutorStatus, FaderMode, PlaybackOptions, Restart, Sequences};
+pub use playback::{ChaserDirection, ChaserOptions, CueState, CueTrigger, ExecutorStatus, FaderMode, PlaybackOptions, Restart, Sequences};
 use effects::Phases;
 use playback::{Playback, Timing, Transition};
 
@@ -387,11 +387,13 @@ impl Engine {
                                 Some(c) if c > 0 => Some(Some(c - 1)),
                                 _ => None,
                             },
-                        )
+                        );
                     }
                 }
                 Command::Goto { executor, cue } => {
-                    self.transition(executor, |_, len| (cue < len).then_some(Some(cue)))
+                    if self.transition(executor, |_, len| (cue < len).then_some(Some(cue))) {
+                        self.arm(executor);
+                    }
                 }
                 Command::Off(executor) => self.off(executor),
                 Command::OffAll => {
@@ -445,7 +447,9 @@ impl Engine {
         playback.swopping = swop && pressed;
         match (pressed, playback.current()) {
             (true, None) => self.start(executor, true),
-            (false, Some(_)) => self.transition_with(executor, |_| Timing::Snap, |_, _| Some(None)),
+            (false, Some(_)) => {
+                self.transition_with(executor, |_| Timing::Snap, |_, _| Some(None));
+            }
             _ => {}
         }
     }
@@ -473,7 +477,34 @@ impl Engine {
         let Some(playback) = self.playbacks.get_mut(&executor) else { return };
         let Some(cue) = playback.start_cue(len) else { return };
         playback.reset_chaser();
-        self.transition_with(executor, move |_| timing, move |_, _| Some(Some(cue)));
+        if self.transition_with(executor, move |_| timing, move |_, _| Some(Some(cue))) && !snap {
+            self.arm(executor);
+        }
+    }
+
+    /// La cue qui vient de partir laisse partir seules les suivantes en Follow ou en Wait.
+    fn arm(&mut self, executor: u32) {
+        if let Some(playback) = self.playbacks.get_mut(&executor) {
+            playback.armed = true;
+        }
+    }
+
+    /// Lance les cues en Follow ou en Wait dont l'heure est venue. Chacune part à son
+    /// heure exacte, même si la trame arrive un peu après : l'enchaînement ne dérive pas.
+    fn advance_follows(&mut self, now: Instant) {
+        let executors: Vec<u32> = self.playbacks.keys().copied().collect();
+        for executor in executors {
+            let len = self.sequences.get(&executor).map_or(0, |c| c.len());
+            // Des cues à 0 s s'enchaînent dans la même trame, sans jamais boucler sans fin.
+            for _ in 0..len {
+                let (Some(cues), Some(playback)) = (self.sequences.get(&executor), self.playbacks.get(&executor)) else { break };
+                let Some((next, at)) = playback.auto_next(cues).filter(|(_, at)| *at <= now) else { break };
+                if !self.transition_at(executor, at, |_| Timing::Cue, move |_, _| Some(Some(next))) {
+                    break;
+                }
+                self.arm(executor);
+            }
+        }
     }
 
     /// Go : allume, sinon cue suivante (pas suivant pour un chenillard).
@@ -488,12 +519,15 @@ impl Engine {
             self.chaser_step(executor, true);
         } else {
             let wrap = playback.options.wrap;
-            self.transition(executor, move |current, len| match current {
+            let moved = self.transition(executor, move |current, len| match current {
                 Some(c) if c + 1 < len => Some(Some(c + 1)),
                 // Fin de séquence : on boucle si l'option est active, sinon on reste.
                 Some(_) if wrap && len > 0 => Some(Some(0)),
                 _ => None,
             });
+            if moved {
+                self.arm(executor);
+            }
         }
     }
 
@@ -579,8 +613,9 @@ impl Engine {
     }
 
     /// `next(cue en cours, nombre de cues)` donne la cue visée, ou `None` pour ne rien faire.
-    fn transition(&mut self, executor: u32, next: impl Fn(Option<usize>, usize) -> Option<Option<usize>>) {
-        self.transition_with(executor, |_| Timing::Cue, next);
+    /// Vrai si une transition a démarré.
+    fn transition(&mut self, executor: u32, next: impl Fn(Option<usize>, usize) -> Option<Option<usize>>) -> bool {
+        self.transition_with(executor, |_| Timing::Cue, next)
     }
 
     fn transition_with(
@@ -588,19 +623,30 @@ impl Engine {
         executor: u32,
         timing: impl Fn(&PlaybackOptions) -> Timing,
         next: impl Fn(Option<usize>, usize) -> Option<Option<usize>>,
-    ) {
+    ) -> bool {
+        self.transition_at(executor, Instant::now(), timing, next)
+    }
+
+    /// Transition qui démarre à l'instant `at` (maintenant, ou l'heure d'un Follow).
+    fn transition_at(
+        &mut self,
+        executor: u32,
+        at: Instant,
+        timing: impl Fn(&PlaybackOptions) -> Timing,
+        next: impl Fn(Option<usize>, usize) -> Option<Option<usize>>,
+    ) -> bool {
         let (Some(cues), Some(playback)) = (self.sequences.get(&executor), self.playbacks.get_mut(&executor)) else {
             log::warn!("executor {executor} sans séquence");
-            return;
+            return false;
         };
-        if let Some(target) = next(playback.current(), cues.len()) {
-            self.activations += 1;
-            let (patch, stage) = (&self.state.patch, &self.stage);
-            let timing = timing(&playback.options);
-            let under = |k: &ParamKey| stage.get(k).copied().unwrap_or_else(|| Self::default_value(patch, k));
-            let transition = Transition { now: Instant::now(), activated: self.activations, timing };
-            playback.go_to(target, cues, transition, |k| Self::is_intensity(patch, k), under);
-        }
+        let Some(target) = next(playback.current(), cues.len()) else { return false };
+        self.activations += 1;
+        let (patch, stage) = (&self.state.patch, &self.stage);
+        let timing = timing(&playback.options);
+        let under = |k: &ParamKey| stage.get(k).copied().unwrap_or_else(|| Self::default_value(patch, k));
+        let transition = Transition { now: at, activated: self.activations, timing };
+        playback.go_to(target, cues, transition, |k| Self::is_intensity(patch, k), under);
+        true
     }
 
     /// Valeurs des executors, mélangées par priorité puis : HTP pour l'intensité
@@ -691,6 +737,7 @@ impl Engine {
         let dt = now.saturating_duration_since(self.last_frame).as_secs_f64();
         self.last_frame = now;
         self.advance_chasers(dt);
+        self.advance_follows(now);
         let mut values = self.playback_values(now, dt);
         // Le programmer passe devant les executors, et ses effets devant ses valeurs fixes ;
         // un effet relatif tourne autour de ce qui est dessous.
@@ -708,7 +755,7 @@ impl Engine {
         self.state.executors = self
             .playbacks
             .iter()
-            .map(|(e, p)| (*e, p.status(now, self.sequences.get(e).map_or(0, |c| c.len()))))
+            .map(|(e, p)| (*e, p.status(now, self.sequences.get(e).map_or(&[][..], |c| &c[..]))))
             .collect();
 
         let state = &mut self.state;
@@ -941,6 +988,7 @@ mod tests {
             delay: 0.0,
             times: HashMap::new(),
             effects: Vec::new(),
+            trigger: CueTrigger::Go,
         };
         let sequences: Sequences = HashMap::from([(1, Arc::new(vec![cue]))]);
 
@@ -1060,6 +1108,7 @@ mod tests {
             delay: 0.0,
             times: HashMap::new(),
             effects: Vec::new(),
+            trigger: CueTrigger::Go,
         };
         let sequences: Sequences = HashMap::from([
             (1, Arc::new(vec![state(0x8000, 0x1000), state(0xFF00, 0x2000)])),
@@ -1158,6 +1207,7 @@ mod tests {
             delay: 0.0,
             times: HashMap::new(),
             effects: Vec::new(),
+            trigger: CueTrigger::Go,
         };
         let sequences: Sequences = HashMap::from([
             (1, Arc::new(vec![state(0x8000, 0x1000), state(0xFF00, 0x2000)])),
@@ -1241,6 +1291,7 @@ mod tests {
             delay: 0.0,
             times: HashMap::new(),
             effects: Vec::new(),
+            trigger: CueTrigger::Go,
         };
         let sequences: Sequences = HashMap::from([
             (1, Arc::new(vec![state(0x4000, 0x1000), state(0x8000, 0x2000), state(0xC000, 0x3000)])),
@@ -1353,6 +1404,66 @@ mod tests {
         engine.send(Command::Go(2));
         assert_eq!(out(2), 0x80);
         assert_eq!(cue(1), None, "tout repris : éteint");
+        engine.shutdown();
+    }
+
+    /// Cue 2 en Follow (après le fondu de la 1), cue 3 en Wait 0,3 s après le départ de la 2.
+    /// Back n'arme pas l'enchaînement ; Goto, si.
+    #[test]
+    fn follow_and_wait_start_cues_on_their_own() {
+        let key = ParamKey { fixture: folie_fixture::FixtureId(1), parameter: 0 };
+        let cue = |value: u16, fade: f32, trigger: CueTrigger| CueState {
+            values: HashMap::from([(key, value)]),
+            fade,
+            trigger,
+            ..Default::default()
+        };
+        let sequences: Sequences = HashMap::from([(
+            1,
+            Arc::new(vec![
+                cue(100, 0.2, CueTrigger::Go),
+                cue(200, 0.0, CueTrigger::Follow),
+                cue(300, 0.0, CueTrigger::Wait(0.3)),
+                cue(400, 0.0, CueTrigger::Go),
+            ]),
+        )]);
+        let engine = spawn(EngineConfig { universes: 1, rate_hz: 200.0 }, Vec::new());
+        engine.send(Command::SetSequences(Arc::new(sequences)));
+        let status = || engine.snapshot().executors[&1].clone();
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+
+        engine.send(Command::Go(1));
+        wait(60);
+        let s = status();
+        assert_eq!(s.cue, Some(0));
+        let (next, left) = s.auto_next.expect("la cue 2 partira seule");
+        assert_eq!(next, 1);
+        assert!(left > 0.05 && left < 0.2, "à la fin du fondu : {left}");
+        wait(200);
+        let s = status();
+        assert_eq!(s.cue, Some(1), "Follow : partie à la fin du fondu");
+        assert!(s.auto_next.is_some_and(|(n, _)| n == 2), "Wait de la cue 3 en cours");
+        wait(350);
+        let s = status();
+        assert_eq!(s.cue, Some(2), "Wait : partie 0,3 s après la 2");
+        assert_eq!(s.auto_next, None, "la cue 4 attend un Go");
+
+        // Back sur la cue 2 : la 3 ne repart pas seule.
+        engine.send(Command::Back(1));
+        wait(450);
+        let s = status();
+        assert_eq!(s.cue, Some(1));
+        assert_eq!(s.auto_next, None);
+        // Goto la cue 1 : tout s'enchaîne de nouveau.
+        engine.send(Command::Goto { executor: 1, cue: 0 });
+        wait(650);
+        assert_eq!(status().cue, Some(2));
+        // Un Go pendant l'attente passe tout de suite à la suivante.
+        engine.send(Command::Goto { executor: 1, cue: 1 });
+        wait(30);
+        engine.send(Command::Go(1));
+        wait(30);
+        assert_eq!(status().cue, Some(2));
         engine.shutdown();
     }
 }

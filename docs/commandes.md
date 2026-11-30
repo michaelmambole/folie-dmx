@@ -152,6 +152,27 @@ On le choisit :
 Chaque page a 20 places : 1 à 10 avec fader, 11 à 20 en boutons. Il y a 99 pages.
 Sans page, un executor fixé l'emporte sur celui de la page en cours.
 
+## Enchaîner les cues : Follow et Wait
+
+Chaque cue a un départ, réglé dans la colonne **départ** de la fenêtre Cues :
+
+- **Go** (par défaut) : elle attend un Go ;
+- **Follow** : elle part toute seule à la fin de la précédente, délai, fondu et temps
+  propres compris ;
+- **Wait** : elle part toute seule quelques secondes après le *départ* de la précédente,
+  même si son fondu n'est pas fini.
+
+| Commande | Effet |
+|---|---|
+| `Cue 3 Follow` | la cue 3 part à la fin de la cue 2 |
+| `Cue 3 Wait 2` | la cue 3 part 2 s après le départ de la cue 2 |
+| `Cue 3 Go` | la cue 3 attend de nouveau un Go |
+
+L'enchaînement part d'un Go, d'un Goto, d'un timecode ou d'une cue elle-même en Follow :
+une cue en Follow derrière une autre en Follow s'enchaîne aussi. Un Back, un Off ou un
+Flash l'arrêtent. Un Go pendant l'attente passe tout de suite à la cue suivante. La fenêtre
+Cues, la carte de l'executor et la télécommande montrent le compte à rebours.
+
 ## Macros
 
 | Commande | Effet |

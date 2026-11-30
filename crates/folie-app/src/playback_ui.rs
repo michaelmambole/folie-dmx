@@ -7,7 +7,7 @@ use folie_control::{CommandError, Console, Outcome};
 use folie_engine::{ExecutorStatus, Snapshot};
 use folie_fixture::FeatureGroup;
 use folie_show::{
-    ChaserDirection, Cue, CueNumber, CueValue, ExecutorMode, ExecutorOptions, FaderFunction, MAX_PAGE, Priority, RestartMode,
+    ChaserDirection, Cue, CueNumber, CueTrigger, CueValue, ExecutorMode, ExecutorOptions, FaderFunction, MAX_PAGE, Priority, RestartMode,
     SLOTS_PER_PAGE, executor_label, executor_place,
 };
 
@@ -39,7 +39,18 @@ fn transition_bar(ui: &mut egui::Ui, status: Option<&ExecutorStatus>, width: f32
         (_, Some(manual), _) => Some((manual, format!("crossfade {:.0} %", manual * 100.0))),
         _ => None,
     });
+    // Cue suivante qui partira seule (Follow, Wait) : compte à rebours en vert.
+    let auto = status.and_then(|s| s.auto_next);
+    if let (Some(s), Some((_, left)), None) = (status.filter(|s| !s.in_transition()), auto, &steady) {
+        let fraction = s.elapsed / (s.elapsed + left).max(f32::EPSILON);
+        let filled = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * fraction.clamp(0.0, 1.0), rect.height()));
+        painter.rect_filled(filled, 3.0, theme::GO.gamma_multiply(0.7));
+        let text = format!("suite dans {left:.1} s");
+        painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(11.0), Color32::WHITE);
+        return;
+    }
     let Some(s) = status.filter(|s| steady.is_some() || s.in_transition()) else { return };
+    let stepping = steady.is_some();
     let (fraction, color, text) = if let Some((fraction, text)) = steady {
         (fraction, FADE, text)
     } else if s.elapsed >= s.delay + s.fade {
@@ -50,6 +61,11 @@ fn transition_bar(ui: &mut egui::Ui, status: Option<&ExecutorStatus>, width: f32
     } else {
         let into_fade = s.elapsed - s.delay;
         (into_fade / s.fade.max(f32::EPSILON), FADE, format!("fondu {:.1} s", (s.fade - into_fade).max(0.0)))
+    };
+    // La suivante partira seule : on l'annonce pendant la transition.
+    let text = match auto {
+        Some((_, left)) if !stepping => format!("{text} · suite dans {left:.1} s"),
+        _ => text,
     };
     let filled = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * fraction.clamp(0.0, 1.0), rect.height()));
     painter.rect_filled(filled, 3.0, color);
@@ -669,7 +685,11 @@ fn executor_header(
             let text = if active { text.color(theme::EXECUTOR) } else { text.color(theme::MUTED) };
             ui.add(egui::Label::new(text).truncate());
         });
-        line(ui, &format!("› {next}"), theme::MUTED);
+        match status.and_then(|s| s.auto_next) {
+            // Partira seule : en vert, le compte à rebours est dans la jauge.
+            Some(_) => line(ui, &format!("› {next}"), theme::GO),
+            None => line(ui, &format!("› {next}"), theme::MUTED),
+        }
     } else {
         line(ui, "", theme::MUTED);
         line(ui, "", theme::MUTED);
@@ -1004,6 +1024,7 @@ fn cue_row(
     number: CueNumber,
     cue: &Cue,
     state: CueState,
+    auto: Option<f32>,
     store_armed: &mut bool,
 ) -> Action {
     let mut action = None;
@@ -1065,6 +1086,9 @@ fn cue_row(
                         if fade != cue.fade || delay != cue.delay {
                             action = Some(console.set_cue_times(number, fade, delay));
                         }
+                        if let Some(a) = trigger_field(ui, console, number, cue.trigger) {
+                            action = Some(a);
+                        }
                         let layout = egui::Layout::top_down(egui::Align::Min);
                         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 34.0), layout, |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
@@ -1077,7 +1101,13 @@ fn cue_row(
                                 ui.add(egui::Label::new(name).truncate().selectable(false));
                                 match state {
                                     CueState::Current => tag(ui, "EN COURS", theme::EXECUTOR, theme::EXECUTOR, Color32::from_rgb(42, 26, 4)),
-                                    CueState::Next => tag(ui, "SUIVANTE", Color32::TRANSPARENT, theme::MUTED, theme::MUTED),
+                                    CueState::Next => match auto {
+                                        Some(left) => {
+                                            let text = format!("DANS {left:.1} S");
+                                            tag(ui, &text, theme::GO.gamma_multiply(0.15), theme::GO, theme::GO);
+                                        }
+                                        None => tag(ui, "SUIVANTE", Color32::TRANSPARENT, theme::MUTED, theme::MUTED),
+                                    },
                                     _ => {}
                                 }
                                 // Commande jouée au départ : « CMD », la commande au survol.
@@ -1115,6 +1145,43 @@ fn cue_row(
     if open.is_none() {
         forget_cue_menu(ui.ctx(), number);
     }
+    action
+}
+
+/// Largeur du champ « départ » d'une cue.
+const TRIGGER_WIDTH: f32 = 74.0;
+
+/// Départ d'une cue (Go, Follow, Wait) : un bouton qui ouvre le choix.
+fn trigger_field(ui: &mut egui::Ui, console: &mut Console, number: CueNumber, trigger: CueTrigger) -> Action {
+    let color = if trigger.is_auto() { theme::GO } else { theme::MUTED };
+    let button = egui::Button::new(RichText::new(trigger.label()).size(12.0).color(color))
+        .stroke(egui::Stroke::new(1.0, if trigger.is_auto() { theme::GO.gamma_multiply(0.6) } else { theme::LINE }))
+        .fill(Color32::TRANSPARENT);
+    let response = ui.add_sized([TRIGGER_WIDTH, 22.0], button).on_hover_text(format!(
+        "Départ de la cue {number} : Go (attend un Go), Follow (à la fin de la précédente) ou Wait (quelques secondes après le départ de la précédente)"
+    ));
+    let mut action = None;
+    egui::Popup::menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        theme::menu_fields(ui);
+        ui.label(RichText::new(format!("Départ de la cue {number}")).color(theme::MUTED));
+        let mut chosen = trigger;
+        ui.radio_value(&mut chosen, CueTrigger::Go, "Go : attend un Go");
+        ui.radio_value(&mut chosen, CueTrigger::Follow, "Follow : à la fin de la précédente");
+        let waiting = matches!(trigger, CueTrigger::Wait(_));
+        ui.horizontal(|ui| {
+            let mut seconds = if let CueTrigger::Wait(s) = trigger { s } else { 2.0 };
+            if ui.radio(waiting, "Wait :").clicked() && !waiting {
+                chosen = CueTrigger::Wait(seconds);
+            }
+            let field = egui::DragValue::new(&mut seconds).range(0.0..=3600.0).speed(0.1).max_decimals(2).suffix(" s");
+            if ui.add_enabled(waiting, field).on_hover_text("Secondes après le départ de la précédente").changed() {
+                chosen = CueTrigger::Wait(seconds);
+            }
+        });
+        if chosen != trigger {
+            action = Some(console.set_cue_trigger(number, chosen));
+        }
+    });
     action
 }
 
@@ -1222,6 +1289,7 @@ pub fn cues_window(ui: &mut egui::Ui, console: &mut Console, snapshot: &Snapshot
             ui.add_space(30.0);
             ui.add_sized([62.0, 14.0], head("délai"));
             ui.add_sized([62.0, 14.0], head("fondu"));
+            ui.add_sized([TRIGGER_WIDTH, 14.0], head("départ"));
             ui.add_space(12.0);
             ui.label(RichText::new("Clic droit : nom, temps, charger").size(11.0).color(theme::MUTED));
         });
@@ -1235,7 +1303,8 @@ pub fn cues_window(ui: &mut egui::Ui, console: &mut Console, snapshot: &Snapshot
                 _ if index == next => CueState::Next,
                 _ => CueState::Later,
             };
-            if let Some(a) = cue_row(ui, console, *number, cue, state, store_armed) {
+            let auto = status.and_then(|s| s.auto_next).filter(|(n, _)| *n == index).map(|(_, left)| left);
+            if let Some(a) = cue_row(ui, console, *number, cue, state, auto, store_armed) {
                 action = Some(a);
             }
         }

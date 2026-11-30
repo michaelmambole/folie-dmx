@@ -117,6 +117,8 @@ struct ExecutorView {
     fixed: bool,
     /// Temps suivi par les cues à temps TC : « son 3 », « TC » ; vide sinon.
     follows: String,
+    /// La cue suivante partira seule (Follow, Wait) : « dans 1.2 s » ; vide sinon.
+    auto: String,
     /// Couleur de repère, « #rrggbb ».
     color: Option<String>,
 }
@@ -196,6 +198,7 @@ fn executor_view(console: &Console, id: u32, fader: bool, status: Option<&Execut
         progress: None,
         fixed: false,
         follows: String::new(),
+        auto: String::new(),
         color: None,
     };
     if let Some((number, m)) = console.executor_macro(id) {
@@ -226,6 +229,9 @@ fn executor_view(console: &Console, id: u32, fader: bool, status: Option<&Execut
         None => "fin".into(),
     };
     view.progress = status.filter(|s| s.in_transition()).map(|s| (s.elapsed / s.duration.max(f32::EPSILON)).clamp(0.0, 1.0));
+    if let Some((_, left)) = status.and_then(|s| s.auto_next) {
+        view.auto = format!("dans {left:.1} s");
+    }
     view.fader_function = x.options.fader.label();
     view.color = x.options.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
     if sequence.cues.values().any(|c| c.timecode.is_some()) {

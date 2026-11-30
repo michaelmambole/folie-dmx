@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use folie_fixture::ParamKey;
 
@@ -24,6 +24,20 @@ pub struct CueState {
     pub times: HashMap<ParamKey, (f32, f32)>,
     /// Effets qui tournent pendant cette cue (déjà suivis depuis les cues précédentes).
     pub effects: Vec<EffectInstance>,
+    /// Ce qui fait partir cette cue quand la précédente a été lancée.
+    pub trigger: CueTrigger,
+}
+
+/// Départ d'une cue (le « Trig » de la grandMA2).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum CueTrigger {
+    /// Sur Go.
+    #[default]
+    Go,
+    /// Toute seule, à la fin de la précédente (délai, fondu et temps propres compris).
+    Follow,
+    /// Toute seule, ce nombre de secondes après le départ de la précédente.
+    Wait(f32),
 }
 
 /// Cues jouées par chaque executor, dans l'ordre de la séquence.
@@ -167,6 +181,8 @@ pub struct ExecutorStatus {
     pub step: Option<f32>,
     /// Crossfade mené par le fader : avancement, de 0 à 1.
     pub manual: Option<f32>,
+    /// La cue suivante part toute seule (Follow, Wait) : (son index, secondes restantes).
+    pub auto_next: Option<(usize, f32)>,
 }
 
 impl ExecutorStatus {
@@ -204,6 +220,9 @@ pub(crate) struct Playback {
     manual: Option<f32>,
     /// Extrémité d'où le fader est parti (0 ou 1).
     manual_origin: f32,
+    /// La cue en cours a été lancée vers l'avant (Go, Goto, départ, Follow) : une cue
+    /// suivante en Follow ou en Wait partira toute seule. Back, Off, Flash ne l'arment pas.
+    pub(crate) armed: bool,
 }
 
 impl Playback {
@@ -226,6 +245,7 @@ impl Playback {
             seed: 0x9E37_79B9_7F4A_7C15,
             manual: None,
             manual_origin: 0.0,
+            armed: false,
         }
     }
 
@@ -452,6 +472,22 @@ impl Playback {
         };
         self.started = now;
         self.activated = activated;
+        self.armed = false;
+    }
+
+    /// Cue suivante qui partira toute seule (Follow, Wait) et l'instant de son départ.
+    pub(crate) fn auto_next(&self, cues: &[CueState]) -> Option<(usize, Instant)> {
+        if !self.armed || self.options.chaser.is_some() || self.manual.is_some() {
+            return None;
+        }
+        let c = self.cue?;
+        let next = if c + 1 < cues.len() { c + 1 } else if self.options.wrap && c > 0 { 0 } else { return None };
+        let after = match cues[next].trigger {
+            CueTrigger::Go => return None,
+            CueTrigger::Follow => self.duration(),
+            CueTrigger::Wait(seconds) => seconds,
+        };
+        Some((next, self.started + Duration::from_secs_f32(after.max(0.0))))
     }
 
     /// Assert : l'executor reprend la main sur ce qu'il tient, en partant de ce qui est
@@ -471,6 +507,7 @@ impl Playback {
         self.manual = None;
         self.started = now;
         self.activated = activated;
+        self.armed = false;
     }
 
     pub(crate) fn current(&self) -> Option<usize> {
@@ -491,12 +528,12 @@ impl Playback {
         }
     }
 
-    pub(crate) fn status(&self, now: Instant, cue_count: usize) -> ExecutorStatus {
+    pub(crate) fn status(&self, now: Instant, cues: &[CueState]) -> ExecutorStatus {
         ExecutorStatus {
             cue: self.cue,
             progress: self.progress(now),
             level: self.level,
-            cue_count,
+            cue_count: cues.len(),
             flashing: self.flashing,
             delay: self.delay,
             fade: self.fade,
@@ -504,6 +541,9 @@ impl Playback {
             duration: self.duration(),
             step: (self.options.chaser.is_some() && self.cue.is_some()).then_some(self.step_phase as f32),
             manual: self.manual,
+            auto_next: self
+                .auto_next(cues)
+                .map(|(next, at)| (next, at.saturating_duration_since(now).as_secs_f32())),
         }
     }
 }
@@ -528,6 +568,7 @@ mod tests {
             delay,
             times: HashMap::new(),
             effects: Vec::new(),
+            trigger: CueTrigger::Go,
         }
     }
 
@@ -560,7 +601,7 @@ mod tests {
         let v = pb.values(&cues, at(4.0), intensity, under);
         assert_eq!(v[&key(0)], 60_000);
         assert_eq!(v[&key(1)], 20_000, "pan à mi-fondu (1 s de délai + 2 s sur 4)");
-        let status = pb.status(at(4.0), cues.len());
+        let status = pb.status(at(4.0), &cues);
         assert!(status.in_transition(), "la transition dure jusqu'au dernier fondu");
         assert_eq!(status.duration, 5.0);
         pb.settle(at(4.0));
@@ -569,7 +610,7 @@ mod tests {
 
         // Back, Off, temps fixe : les temps propres ne s'appliquent pas.
         pb.go_to(Some(1), &cues, Transition { now: at(7.0), activated: 3, timing: Timing::Snap }, intensity, under);
-        assert_eq!(pb.status(at(7.0), cues.len()).duration, 0.0);
+        assert_eq!(pb.status(at(7.0), &cues).duration, 0.0);
     }
 
     #[test]
@@ -661,7 +702,7 @@ mod tests {
         pb.set_manual(0.75);
         let v = pb.values(&cues, now, intensity, under);
         assert_eq!((v[&key(0)], v[&key(1)]), (15_000, 10_000), "fader descendu d'un quart, sans délai ni fondu de cue");
-        assert!(pb.status(now, 2).in_transition());
+        assert!(pb.status(now, &cues).in_transition());
         pb.set_manual(0.0);
         assert!(!pb.in_manual(), "arrivé en bas : transition finie");
         assert_eq!(pb.values(&cues, now, intensity, under)[&key(1)], 40_000);

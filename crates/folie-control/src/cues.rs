@@ -6,7 +6,7 @@ use std::sync::Arc;
 use folie_engine::{ChaserDirection as Direction, ChaserOptions, Command as EngineCommand, CueState, FaderMode, PlaybackOptions, Restart, Sequences};
 use folie_fixture::{FeatureGroup, FixtureId, ParamKey, Patch};
 use folie_show::{
-    ChaserDirection, Cue, CueNumber, CueValue, Effect, Executor, ExecutorMode, ExecutorOptions, FaderFunction, MAX_PAGE, ParamTiming,
+    ChaserDirection, Cue, CueNumber, CueTrigger, CueValue, Effect, Executor, ExecutorMode, ExecutorOptions, FaderFunction, MAX_PAGE, ParamTiming,
     Preset, RestartMode, Sequence, Show, executor_id, executor_label, executor_place,
 };
 
@@ -108,7 +108,20 @@ pub fn tracked_states(
             .iter()
             .map(|(origin, i, e)| crate::effects::instance(e, cue_effect_id(executor, *origin, *i), patch))
             .collect();
-        states.push(CueState { label, values: state.clone(), fade: cue.fade, delay: cue.delay, times, effects: instances });
+        let trigger = match cue.trigger {
+            CueTrigger::Go => folie_engine::CueTrigger::Go,
+            CueTrigger::Follow => folie_engine::CueTrigger::Follow,
+            CueTrigger::Wait(seconds) => folie_engine::CueTrigger::Wait(seconds),
+        };
+        states.push(CueState {
+            label,
+            values: state.clone(),
+            fade: cue.fade,
+            delay: cue.delay,
+            times,
+            effects: instances,
+            trigger,
+        });
     }
     states
 }
@@ -606,6 +619,25 @@ impl Console {
         let message = format!("Cue {number} : fondu {} s, délai {} s", cue.fade, cue.delay);
         self.sync_playback();
         Ok(Outcome::changed(message))
+    }
+
+    /// Départ d'une cue de la séquence sélectionnée après la précédente : Go, Follow, Wait.
+    pub fn set_cue_trigger(&mut self, number: CueNumber, trigger: CueTrigger) -> Result<Outcome, CommandError> {
+        let trigger = match trigger {
+            CueTrigger::Wait(seconds) => CueTrigger::Wait(seconds.clamp(0.0, 3600.0)),
+            other => other,
+        };
+        let cue = self.selected_sequence_mut()?.cues.get_mut(&number);
+        let Some(cue) = cue else { return invalid(format!("la cue {number} n'existe pas")) };
+        cue.trigger = trigger;
+        self.sync_playback();
+        Ok(Outcome::changed(match trigger {
+            CueTrigger::Go => format!("Cue {number} : part sur Go"),
+            CueTrigger::Follow => format!("Cue {number} : part en Follow, à la fin de la précédente"),
+            CueTrigger::Wait(s) => {
+                format!("Cue {number} : part {} s après le départ de la précédente", folie_show::trim_seconds(s))
+            }
+        }))
     }
 
     fn executor_with_sequence(&self, executor: Option<u32>) -> Result<u32, CommandError> {

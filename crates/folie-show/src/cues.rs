@@ -107,6 +107,42 @@ pub struct Cue {
     pub command: String,
     /// Temps du timecode (MTC) où la cue part toute seule, en secondes.
     pub timecode: Option<f64>,
+    /// Ce qui fait partir la cue après la précédente : Go, Follow ou Wait.
+    pub trigger: CueTrigger,
+}
+
+/// Départ d'une cue après la précédente (le « Trig » de la grandMA2).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum CueTrigger {
+    /// Sur Go.
+    #[default]
+    Go,
+    /// Toute seule, à la fin de la précédente (délai, fondu et temps propres compris).
+    Follow,
+    /// Toute seule, ce nombre de secondes après le départ de la précédente.
+    Wait(f32),
+}
+
+impl CueTrigger {
+    /// « Go », « Follow », « Wait 2 s ».
+    pub fn label(self) -> String {
+        match self {
+            Self::Go => "Go".into(),
+            Self::Follow => "Follow".into(),
+            Self::Wait(seconds) => format!("Wait {} s", trim_seconds(seconds)),
+        }
+    }
+
+    /// Part toute seule (Follow ou Wait).
+    pub fn is_auto(self) -> bool {
+        self != Self::Go
+    }
+}
+
+/// « 2 », « 2.5 » : secondes sans zéros inutiles.
+pub fn trim_seconds(seconds: f32) -> String {
+    let text = format!("{seconds:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// « 1:02:03.45 », « 2:03 », « 83.5 » -> secondes. Heures et minutes facultatives.
@@ -147,6 +183,7 @@ impl Cue {
             stopped_effects: BTreeSet::new(),
             command: String::new(),
             timecode: None,
+            trigger: CueTrigger::Go,
         }
     }
 

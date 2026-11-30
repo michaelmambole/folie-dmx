@@ -23,9 +23,9 @@ use serde_json::Value;
 use thiserror::Error;
 
 pub use cues::{
-    ChaserDirection, ChaserSettings, Cue, CueNumber, CueValue, DEFAULT_FADE, Executor, ExecutorMode, ExecutorOptions, FaderFunction,
+    ChaserDirection, ChaserSettings, Cue, CueNumber, CueTrigger, CueValue, DEFAULT_FADE, Executor, ExecutorMode, ExecutorOptions, FaderFunction,
     MAX_PAGE, ParamTiming, Priority, RestartMode, SLOTS_PER_PAGE, Sequence, executor_id, executor_label, executor_place,
-    format_timecode, parse_timecode,
+    format_timecode, parse_timecode, trim_seconds,
 };
 pub use effects::{Effect, EffectLine, EffectRate, Waveform};
 
@@ -241,6 +241,16 @@ struct CueEntry {
     /// Départ au timecode, en secondes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     timecode: Option<f64>,
+    /// Départ après la précédente : absent (Go), "follow" ou {"wait": secondes}.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trigger: Option<TriggerEntry>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TriggerEntry {
+    Follow,
+    Wait(f32),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -510,6 +520,11 @@ pub fn to_json(show: &Show) -> String {
                         .collect(),
                     command: cue.command.clone(),
                     timecode: cue.timecode,
+                    trigger: match cue.trigger {
+                        CueTrigger::Go => None,
+                        CueTrigger::Follow => Some(TriggerEntry::Follow),
+                        CueTrigger::Wait(seconds) => Some(TriggerEntry::Wait(seconds)),
+                    },
                 })
                 .collect(),
         })
@@ -648,6 +663,12 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
                     .collect(),
                 command: cue_entry.command,
                 timecode: cue_entry.timecode.filter(|t| t.is_finite() && *t >= 0.0),
+                trigger: match cue_entry.trigger {
+                    None => CueTrigger::Go,
+                    Some(TriggerEntry::Follow) => CueTrigger::Follow,
+                    Some(TriggerEntry::Wait(seconds)) if seconds.is_finite() => CueTrigger::Wait(seconds.clamp(0.0, 3600.0)),
+                    Some(TriggerEntry::Wait(_)) => CueTrigger::Go,
+                },
             };
             for (family, timing) in cue_entry.family_times {
                 match FeatureGroup::from_key(&family) {
@@ -970,7 +991,11 @@ mod tests {
         let mut cues = BTreeMap::from([(CueNumber::whole(1), cue)]);
         let mut black = Cue::new("Noir".into());
         black.stopped_effects.insert((CueNumber::whole(1), 1)); // le cercle s'arrête, la vague continue
+        black.trigger = CueTrigger::Wait(1.5);
+        let mut follow = Cue::new("Suite".into());
+        follow.trigger = CueTrigger::Follow;
         cues.insert("1.5".parse().unwrap(), black);
+        cues.insert(CueNumber::whole(2), follow);
         let sequences = BTreeMap::from([(1, Sequence { name: "Spectacle".into(), cues, follows_sound: Some(2) })]);
         let executors = BTreeMap::from([
             (1, Executor::new(1)),

@@ -16,13 +16,14 @@
 //! Blind   Blind Off
 //! At Cue 5   At Cue 5 Tracking   At Executor 3 Cue 5   Update   Update Cue 5
 //! Sound 3   Sound 3 Off   Sound 3 Off Fade 2   Sound Off
+//! Cue 3 Follow   Cue 3 Wait 2   Cue 3 Go
 //! ```
 //!
 //! Les mots-clés sont insensibles à la casse et s'abrègent tant qu'il n'y a
 //! pas d'ambiguïté : `fi 1 th 4 at 50`.
 
 use folie_fixture::{FeatureGroup, FixtureId, Target};
-use folie_show::{CueNumber, MAX_PAGE, SLOTS_PER_PAGE};
+use folie_show::{CueNumber, CueTrigger, MAX_PAGE, SLOTS_PER_PAGE};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -66,6 +67,7 @@ pub enum Keyword {
     Sound,
     Update,
     Tracking,
+    Follow,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
@@ -81,7 +83,7 @@ pub(crate) const ALIASES: [(&str, Keyword); 8] = [
     ("o", Keyword::Off),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 35] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 36] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -117,6 +119,7 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 35] = [
     ("sound", Keyword::Sound),
     ("update", Keyword::Update),
     ("tracking", Keyword::Tracking),
+    ("follow", Keyword::Follow),
 ];
 
 impl Keyword {
@@ -157,6 +160,7 @@ impl Keyword {
             Self::Sound => "Sound",
             Self::Update => "Update",
             Self::Tracking => "Tracking",
+            Self::Follow => "Follow",
         }
     }
 
@@ -340,6 +344,8 @@ pub enum Command {
     /// `Update` : le programmer réécrit la cue chargée (sinon la cue en cours) ;
     /// `Update Cue 5`, `Update Executor 3 Cue 5` la désignent.
     Update { executor: Option<ExecutorRef>, cue: Option<CueNumber> },
+    /// `Cue 3 Follow`, `Cue 3 Wait 2`, `Cue 3 Go` : départ de la cue après la précédente.
+    Trigger(CueNumber, CueTrigger),
 }
 
 struct Parser {
@@ -675,6 +681,20 @@ impl Parser {
                 let number = self.cue_number()?;
                 if k == Keyword::Block { Command::Block(number) } else { Command::Unblock(number) }
             }
+            Some(Token::Keyword(Keyword::Cue)) => {
+                self.position += 1;
+                let number = self.cue_number()?;
+                let trigger = if self.eat(Keyword::Follow) {
+                    CueTrigger::Follow
+                } else if self.eat(Keyword::Wait) {
+                    CueTrigger::Wait(self.seconds()?)
+                } else if self.eat(Keyword::Go) {
+                    CueTrigger::Go
+                } else {
+                    return Err(SyntaxError(format!("Cue {number} Follow, Cue {number} Wait <secondes> ou Cue {number} Go attendu")));
+                };
+                Command::Trigger(number, trigger)
+            }
             Some(Token::Keyword(Keyword::Update)) => {
                 self.position += 1;
                 let executor = self.optional_executor()?;
@@ -825,6 +845,17 @@ mod tests {
             }
         }
         assert!(examples > 50, "{examples} exemples seulement");
+    }
+
+    #[test]
+    fn cue_triggers() {
+        assert_eq!(parse("Cue 3 Follow").unwrap(), Command::Trigger(CueNumber::whole(3), CueTrigger::Follow));
+        assert_eq!(parse("cue 2.5 wait 1,5").unwrap(), Command::Trigger("2.5".parse().unwrap(), CueTrigger::Wait(1.5)));
+        assert_eq!(parse("Cue 3 Go").unwrap(), Command::Trigger(CueNumber::whole(3), CueTrigger::Go));
+        assert_eq!(parse("cue 3 fo").unwrap(), Command::Trigger(CueNumber::whole(3), CueTrigger::Follow));
+        assert!(parse("Cue 3").is_err());
+        assert!(parse("Cue 3 Wait").is_err());
+        assert!(parse("Wait 2").is_ok(), "Wait seul reste celui des macros");
     }
 
     fn select(line: &str) -> (Vec<(bool, Item)>, Option<Value>) {

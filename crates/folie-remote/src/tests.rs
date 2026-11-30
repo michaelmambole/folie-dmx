@@ -355,6 +355,30 @@ fn phone_sees_presets_macros_and_timecode() {
     assert_eq!(state["executors"][1]["follows"], "");
 }
 
+/// Go depuis le téléphone sur une séquence dont la cue 2 est en Wait : le compte à
+/// rebours s'affiche, puis la cue 2 part seule.
+#[test]
+fn phone_sees_follow_and_wait_countdown() {
+    let mut console = console();
+    console.select_executor(1);
+    console.execute("Cue 2 Wait 0.6").unwrap();
+    let server = RemoteServer::start(0, "4821", "1357", || {}).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let mut ws = rt.block_on(phone(server.port(), "4821"));
+    rt.block_on(next_json(&mut ws));
+    frames(&server, &mut console, |_, _| server.clients() == 1);
+    rt.block_on(send(&mut ws, json!({"type": "go", "executor": 1})));
+    frames(&server, &mut console, |c, _| c.engine().snapshot().executors[&1].auto_next.is_some());
+    let state = loop {
+        let state = rt.block_on(next_json(&mut ws));
+        if state["type"] == "state" && state["executors"][0]["auto"] != "" {
+            break state;
+        }
+    };
+    assert!(state["executors"][0]["auto"].as_str().unwrap().starts_with("dans 0."), "{}", state["executors"][0]["auto"]);
+    frames(&server, &mut console, |c, _| c.engine().snapshot().executors[&1].cue == Some(1));
+}
+
 #[test]
 fn stopping_the_server_frees_the_port() {
     let server = RemoteServer::start(0, "1", "2", || {}).unwrap();

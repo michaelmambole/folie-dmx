@@ -554,6 +554,7 @@ impl Console {
             Command::Back(executor) => self.back(executor.map(|x| self.resolve_executor(x))),
             Command::Off(executor) => self.off(executor.map(|x| self.resolve_executor(x))),
             Command::Goto(number) => self.goto(number),
+            Command::Trigger(number, trigger) => self.set_cue_trigger(number, trigger),
             Command::SelectExecutor(executor) => Ok(self.select_executor(self.resolve_executor(executor))),
             Command::SetFader(executor, percent) => self.set_fader(self.resolve_executor(executor), percent),
             Command::ApplyEffect(number) => self.apply_effect(number),
@@ -1669,5 +1670,36 @@ mod tests {
         assert!(c.show.effect_pool.contains_key(&2), "case suivante");
         c.delete_pool_effect(1).unwrap();
         assert!(c.apply_pool_effect(1).is_err());
+    }
+
+    /// `Cue 2 Follow`, `Cue 3 Wait 0.2` : les cues s'enchaînent seules après le Go, la
+    /// commande « Au départ » de la cue en Follow est jouée, et le show garde le réglage.
+    #[test]
+    fn follow_and_wait_from_the_command_line() {
+        use folie_show::CueTrigger;
+        let mut c = console();
+        for (cue, level) in [(1, 20), (2, 40), (3, 60)] {
+            run(&mut c, &format!("Fixture 1 At {level}"));
+            run(&mut c, &format!("Store Cue {cue} Fade 0"));
+        }
+        run(&mut c, "ClearAll");
+        assert!(run(&mut c, "Cue 2 Follow").message.contains("Follow"));
+        run(&mut c, "Cue 3 Wait 0.2");
+        assert!(c.execute("Cue 9 Follow").is_err(), "cue absente");
+        assert!(c.execute("Cue 2").is_err());
+        let cues = &c.show.sequences[&1].cues;
+        assert_eq!(cues[&CueNumber::whole(2)].trigger, CueTrigger::Follow);
+        assert_eq!(cues[&CueNumber::whole(3)].trigger, CueTrigger::Wait(0.2));
+        c.set_cue_command(CueNumber::whole(2), "Tempo 90").unwrap();
+
+        run(&mut c, "Go");
+        let snapshot = settled(&c);
+        assert_eq!(snapshot.executors[&1].cue, Some(1), "la cue 2 suit la 1 sans attendre");
+        let results = c.tick_cue_commands(&snapshot);
+        assert!(results.iter().any(|r| r.as_ref().is_ok_and(|o| o.message.contains("90"))), "{results:?}");
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(settled(&c).executors[&1].cue, Some(2), "la cue 3, 0,2 s plus tard");
+        run(&mut c, "Cue 3 Go");
+        assert_eq!(c.show.sequences[&1].cues[&CueNumber::whole(3)].trigger, CueTrigger::Go);
     }
 }

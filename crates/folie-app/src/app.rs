@@ -2840,6 +2840,75 @@ mod tests {
         harness
     }
 
+    /// Colonne « départ » de la fenêtre Cues : cue 2 en Follow, cue 3 en Wait, puis Go :
+    /// la 2 suit, la 3 s'annonce par un compte à rebours dans la liste et sur l'executor.
+    #[test]
+    fn cues_follow_and_wait() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        let window = |kind, x: f32, y: f32, w: f32, h: f32| WindowState {
+            kind,
+            placement: Placement::at_size(egui::pos2(x, y), egui::vec2(w, h)),
+            preset_family: None,
+        };
+        workspace.windows.push(window(WindowKind::Cues, 1520.0, 40.0, 640.0, 380.0));
+        workspace.windows.push(window(WindowKind::Executors, 900.0, 820.0, 1350.0, 700.0));
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2300.0, 1600.0));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 1);
+        for (cue, level, name) in [(1, 30, "Lever"), (2, 60, "Plein"), (3, 100, "Final")] {
+            command(&mut harness, &format!("Fixture 1 At {level}"));
+            command(&mut harness, &format!(r#"Store Cue {cue} Fade 0 "{name}""#));
+        }
+        command(&mut harness, "ClearAll");
+        let described = |text: String| By::new().predicate(move |n| n.description().is_some_and(|d| d.starts_with(&text)));
+        let cue = |h: &Harness<'_, FolieApp>, n: u32| h.state().console.show.sequences[&1].cues[&folie_show::CueNumber::whole(n)].clone();
+
+        // Cue 2 : Follow, depuis le menu de sa colonne « départ ».
+        harness.get(described("Départ de la cue 2 :".into())).click();
+        harness.run_steps(2);
+        harness.get_by_label("Follow : à la fin de la précédente").click();
+        settle(&mut harness);
+        assert_eq!(cue(&harness, 2).trigger, folie_show::CueTrigger::Follow);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        // Cue 3 : Wait, puis 5 s.
+        harness.get(described("Départ de la cue 3 :".into())).click();
+        harness.run_steps(2);
+        harness.get_by_label("Wait :").click();
+        harness.run_steps(2);
+        assert_eq!(cue(&harness, 3).trigger, folie_show::CueTrigger::Wait(2.0), "2 s proposées d'abord");
+        harness.get(described("Secondes après le départ".into())).set_value_accesskit(5.0);
+        settle(&mut harness);
+        assert_eq!(cue(&harness, 3).trigger, folie_show::CueTrigger::Wait(5.0));
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("cues-depart-menu.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        harness.get_by_label("Follow");
+        harness.get_by_label("Wait 5 s");
+
+        // Go : la cue 2 suit tout de suite, la 3 attend ses 5 s, compte à rebours affiché.
+        harness.get_all(By::new().role(Role::Button).label("Go")).find(|n| n.rect().min.y > 800.0).unwrap().click();
+        settle(&mut harness);
+        assert_eq!(harness.state().snapshot.executors[&1].cue, Some(1), "Follow");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("cues-follow-wait.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        let countdown = |h: &Harness<'_, FolieApp>| {
+            h.query_all(By::new().predicate(|n| {
+                let text = n.label().or_else(|| n.value()).unwrap_or_default();
+                text.starts_with("DANS ") && text.ends_with(" S")
+            }))
+            .count()
+        };
+        assert_eq!(countdown(&harness), 1, "la cue 3 annonce son départ");
+        harness.get_by_label("› 3 Final");
+        assert_eq!(harness.state().snapshot.executors[&1].auto_next.map(|(n, _)| n), Some(2));
+    }
+
     #[test]
     fn cues_and_executors_windows() {
         let mut workspace = test_workspace();
@@ -2865,8 +2934,10 @@ mod tests {
         assert!(harness.state().file.dirty, "les cues sont à enregistrer dans le show");
         assert_eq!(output(&harness, 2), 0);
 
-        // Bouton Go de l'executor 1 (le mot « Go » apparaît aussi comme étiquette de mode).
-        let go = |h: &Harness<'_, FolieApp>| h.get_all(By::new().role(Role::Button).label("Go")).next().unwrap().click();
+        // Bouton Go de l'executor 1 (« Go » est aussi le départ des cues, dans la fenêtre Cues).
+        let go = |h: &Harness<'_, FolieApp>| {
+            h.get_all(By::new().role(Role::Button).label("Go")).find(|n| n.rect().min.y > 800.0).unwrap().click()
+        };
         go(&harness);
         settle(&mut harness);
         assert_eq!((output(&harness, 2), output(&harness, 16)), (255, 0));
