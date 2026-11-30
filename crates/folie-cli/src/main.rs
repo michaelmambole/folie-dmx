@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use folie_dmx::enttec::{self, UsbPro};
-use folie_dmx::{DmxOutput, NullOutput};
+use folie_dmx::{DmxOutput, NullOutput, SerialInterface};
 use folie_engine::{Command, EngineConfig, OutputBinding};
 
 #[derive(Parser)]
@@ -32,10 +32,13 @@ enum Cmd {
         #[arg(long)]
         mab_us: f64,
     },
-    /// Fait « respirer » des canaux. Sans --port, la sortie est virtuelle.
+    /// Fait « respirer » des canaux. Sans --port ni --interface udmx, la sortie est virtuelle.
     Test {
         #[arg(long)]
         port: Option<String>,
+        /// Type d'interface : usb-pro (défaut), open-dmx, dmx4all (sur --port) ou udmx.
+        #[arg(long, default_value = "usb-pro")]
+        interface: String,
         /// Canaux à animer : « 1 », « 1-4 », « 1,3,5-8 ».
         #[arg(long, default_value = "1-4")]
         channels: String,
@@ -50,7 +53,7 @@ fn main() -> Result<()> {
         Cmd::Ports => ports(),
         Cmd::Info { port } => info(&port),
         Cmd::Reglages { port, break_us, mab_us } => settings(&port, break_us, mab_us),
-        Cmd::Test { port, channels, seconds } => test(port.as_deref(), &channels, seconds),
+        Cmd::Test { port, interface, channels, seconds } => test(port.as_deref(), &interface, &channels, seconds),
     }
 }
 
@@ -64,6 +67,10 @@ fn ports() -> Result<()> {
         let desc = p.description.unwrap_or_default();
         let serial = p.serial_number.map(|s| format!(" (n° {s})")).unwrap_or_default();
         println!("{tag} {}  {desc}{serial}", p.path);
+    }
+    for u in folie_dmx::udmx::find() {
+        let serial = u.serial_number.map(|s| format!(" (n° {s})")).unwrap_or_default();
+        println!("[uDMX] bus {} adresse {}{serial}  (--interface udmx)", u.bus, u.address);
     }
     Ok(())
 }
@@ -100,11 +107,20 @@ fn settings(port: &str, break_us: f64, mab_us: f64) -> Result<()> {
     info(port)
 }
 
-fn test(port: Option<&str>, channels: &str, seconds: f64) -> Result<()> {
+fn test(port: Option<&str>, interface: &str, channels: &str, seconds: f64) -> Result<()> {
     let channels = parse_channels(channels)?;
-    let output: Box<dyn DmxOutput> = match port {
-        Some(p) => Box::new(UsbPro::open(p).with_context(|| format!("ouverture de {p}"))?),
-        None => Box::new(NullOutput),
+    let output: Box<dyn DmxOutput> = match (interface, port) {
+        ("udmx", _) => folie_dmx::udmx::open().context("ouverture du uDMX")?,
+        (kind, Some(p)) => {
+            let Some(kind) = SerialInterface::from_id(kind) else {
+                bail!("type d'interface inconnu : {kind} (usb-pro, open-dmx, dmx4all, udmx)")
+            };
+            if !kind.tested_on_hardware() {
+                println!("Attention : {} {}.", kind.long_name(), folie_dmx::interface::UNTESTED);
+            }
+            kind.open(p).with_context(|| format!("ouverture de {p}"))?
+        }
+        (_, None) => Box::new(NullOutput),
     };
     println!("Sortie : {} — canaux {channels:?} — Ctrl+C pour arrêter", output.name());
 

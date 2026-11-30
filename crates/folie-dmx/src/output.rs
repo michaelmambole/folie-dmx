@@ -8,6 +8,8 @@ pub enum OutputError {
     Io(#[from] std::io::Error),
     #[error("erreur du port série : {0}")]
     Serial(#[from] serialport::Error),
+    #[error("erreur USB : {0}")]
+    Usb(String),
     #[error("réponse inattendue de l'interface : {0}")]
     Protocol(String),
     #[error("interface débranchée")]

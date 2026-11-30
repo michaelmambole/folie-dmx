@@ -1,6 +1,6 @@
 [package]
 name = "folie-dmx"
-description = "Types DMX et pilotes de sortie (Enttec DMX USB Pro, Art-Net)"
+description = "Types DMX et pilotes de sortie (Enttec DMX USB Pro et Open DMX, DMX4ALL, uDMX, Art-Net, sACN)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 serialport.workspace = true
+rusb.workspace = true
 thiserror.workspace = true
 log.workspace = true
 socket2 = { version = "0.6", features = ["all"] }

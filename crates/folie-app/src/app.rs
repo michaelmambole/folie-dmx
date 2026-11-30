@@ -1,11 +1,13 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText};
 use folie_dmx::NullOutput;
 use folie_dmx::artnet::ArtNet;
-use folie_dmx::enttec::{self, PortCandidate, UsbPro};
+use folie_dmx::SerialInterface;
+use folie_dmx::enttec::{self, PortCandidate};
+use folie_dmx::udmx::{self, UdmxCandidate};
 use folie_dmx::CHANNELS_PER_UNIVERSE;
 use folie_engine::{Command, EngineConfig, EngineHandle, OutputBinding, Snapshot};
 use folie_fixture::library::LoadError;
@@ -50,18 +52,108 @@ impl DisplayMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OutputChoice {
     Virtual,
-    Port(String),
+    /// Un port série, et le type d'interface qu'on y suppose.
+    Port { path: String, kind: SerialInterface },
+    /// Le premier uDMX branché (USB direct, pas de port série).
+    Udmx,
 }
 
-/// Sortie choisie au lancement : la première interface FTDI détectée (très probablement
-/// une Enttec), sinon la sortie virtuelle.
+impl OutputChoice {
+    /// Nom court, pour la pastille.
+    fn short_name(&self) -> &'static str {
+        match self {
+            Self::Virtual => "Virtuelle",
+            Self::Port { kind, .. } => kind.short_name(),
+            Self::Udmx => "uDMX",
+        }
+    }
+
+    /// Jamais essayée sur une vraie interface ?
+    fn untested(&self) -> bool {
+        match self {
+            Self::Virtual => false,
+            Self::Port { kind, .. } => !kind.tested_on_hardware(),
+            Self::Udmx => true,
+        }
+    }
+
+    /// Description complète, pour les bulles d'aide.
+    fn describe(&self, usb_universe: usize) -> String {
+        let untested = if self.untested() { format!(" ({})", folie_dmx::interface::UNTESTED) } else { String::new() };
+        match self {
+            Self::Virtual => "Sortie virtuelle : aucune interface DMX".to_string(),
+            Self::Port { path, kind } => format!("{} sur {path}, univers {}{untested}", kind.long_name(), usb_universe + 1),
+            Self::Udmx => format!("uDMX (Anyma), univers {}{untested}", usb_universe + 1),
+        }
+    }
+}
+
+/// Ce qu'on a demandé dans le menu des interfaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InterfaceAction {
+    Choose(OutputChoice),
+    Refresh,
+}
+
+/// Menu des interfaces : la sortie virtuelle, chaque port série avec le type d'interface à y
+/// supposer, les uDMX détectés. Les interfaces jamais essayées sont marquées.
+fn interface_menu(ui: &mut egui::Ui, ports: &[PortCandidate], udmx: &[UdmxCandidate], current: &OutputChoice) -> Option<InterfaceAction> {
+    let mut action = None;
+    theme::section(ui, "Sortie DMX");
+    if ui.selectable_label(*current == OutputChoice::Virtual, "Virtuelle (aucune interface)").clicked() {
+        action = Some(InterfaceAction::Choose(OutputChoice::Virtual));
+    }
+    for port in ports {
+        let chosen = matches!(current, OutputChoice::Port { path, .. } if *path == port.path);
+        let mut text = if port.is_ftdi { format!("{}  [FTDI]", port.path) } else { port.path.clone() };
+        if chosen {
+            text = format!("● {text}");
+        }
+        ui.menu_button(text, |ui| {
+            ui.label(RichText::new("Type d'interface sur ce port").size(11.0).color(theme::MUTED));
+            for kind in SerialInterface::ALL {
+                let choice = OutputChoice::Port { path: port.path.clone(), kind };
+                let label = if kind.tested_on_hardware() {
+                    kind.long_name().to_string()
+                } else {
+                    format!("{} — {}", kind.long_name(), folie_dmx::interface::UNTESTED)
+                };
+                if ui.selectable_label(*current == choice, label).clicked() {
+                    action = Some(InterfaceAction::Choose(choice));
+                }
+            }
+        });
+    }
+    for device in udmx {
+        let serial = device.serial_number.as_deref().map(|s| format!(", n° {s}")).unwrap_or_default();
+        let label = format!("uDMX (Anyma{serial}) — {}", folie_dmx::interface::UNTESTED);
+        if ui.selectable_label(*current == OutputChoice::Udmx, label).clicked() {
+            action = Some(InterfaceAction::Choose(OutputChoice::Udmx));
+        }
+    }
+    ui.separator();
+    if ui.button("Rechercher les interfaces").clicked() {
+        action = Some(InterfaceAction::Refresh);
+    }
+    action
+}
+
 /// Univers utilisés par le patch, l'univers 1 toujours compris (canaux forcés à la main).
 pub(crate) fn used_universes(patch: &Patch) -> BTreeSet<usize> {
     std::iter::once(0).chain(patch.fixtures().iter().map(|f| f.universe)).collect()
 }
 
-fn startup_output(ports: &[PortCandidate]) -> OutputChoice {
-    ports.iter().find(|p| p.is_ftdi).map_or(OutputChoice::Virtual, |p| OutputChoice::Port(p.path.clone()))
+/// Sortie choisie au lancement : la première interface FTDI détectée, avec le type choisi
+/// pour ce port la dernière fois (une Enttec USB Pro sinon), puis un uDMX, sinon la sortie virtuelle.
+fn startup_output(ports: &[PortCandidate], kinds: &BTreeMap<String, SerialInterface>, udmx: &[UdmxCandidate]) -> OutputChoice {
+    match ports.iter().find(|p| p.is_ftdi) {
+        Some(p) => OutputChoice::Port {
+            path: p.path.clone(),
+            kind: kinds.get(&p.path).copied().unwrap_or(SerialInterface::UsbPro),
+        },
+        None if !udmx.is_empty() => OutputChoice::Udmx,
+        None => OutputChoice::Virtual,
+    }
 }
 
 /// Mesure la fréquence réelle du moteur à partir du compteur de trames.
@@ -155,8 +247,12 @@ pub struct FolieApp {
     fixture_sheet: crate::fixture_sheet::FixtureSheet,
     snapshot: Snapshot,
     ports: Vec<PortCandidate>,
+    /// uDMX branchés.
+    udmx: Vec<UdmxCandidate>,
+    /// Type d'interface choisi pour chaque port série.
+    serial_kinds: BTreeMap<String, SerialInterface>,
     output: OutputChoice,
-    /// Univers de Folie (base 0) envoyé par l'USB Pro, qui n'en sort qu'un.
+    /// Univers de Folie (base 0) envoyé par l'interface USB, qui n'en sort qu'un.
     pub(crate) usb_universe: usize,
     /// Sortie Art-Net, envoyée en plus de `output`.
     pub(crate) artnet: ArtNetSettings,
@@ -218,6 +314,7 @@ impl FolieApp {
         let artnet = storage.artnet();
         let sacn = storage.sacn();
         let usb_universe = storage.usb_universe().min(folie_engine::MAX_UNIVERSES - 1);
+        let serial_kinds = storage.serial_interfaces();
         let remote_settings = storage.remote();
         let osc_settings = storage.osc();
         let midi_settings = storage.midi();
@@ -241,6 +338,8 @@ impl FolieApp {
             fixtures_view: FixturesView::new(),
             fixture_sheet: Default::default(),
             ports: Vec::new(),
+            udmx: Vec::new(),
+            serial_kinds,
             output: OutputChoice::Virtual,
             usb_universe,
             artnet,
@@ -284,7 +383,7 @@ impl FolieApp {
         };
         app.refresh_ports();
         // Les tests ne doivent jamais ouvrir l'interface réelle branchée sur la machine.
-        let choice = if cfg!(test) { OutputChoice::Virtual } else { startup_output(&app.ports) };
+        let choice = if cfg!(test) { OutputChoice::Virtual } else { startup_output(&app.ports, &app.serial_kinds, &app.udmx) };
         if choice != OutputChoice::Virtual || app.artnet.enabled || app.sacn.enabled {
             app.apply_outputs(choice);
         }
@@ -310,6 +409,10 @@ impl FolieApp {
         match enttec::find_ports() {
             Ok(ports) => self.ports = ports,
             Err(err) => self.error = Some(format!("Recherche des ports : {err}")),
+        }
+        // Les tests ne dépendent pas des appareils USB branchés sur la machine.
+        if !cfg!(test) {
+            self.udmx = udmx::find();
         }
     }
 
@@ -345,14 +448,27 @@ impl FolieApp {
     fn apply_outputs(&mut self, choice: OutputChoice) {
         let primary: Box<dyn folie_dmx::DmxOutput> = match &choice {
             OutputChoice::Virtual => Box::new(NullOutput),
-            OutputChoice::Port(path) => match UsbPro::open(path) {
-                Ok(pro) => Box::new(pro),
+            OutputChoice::Port { path, kind } => match kind.open(path) {
+                Ok(output) => output,
                 Err(err) => {
-                    self.error = Some(format!("Ouverture de {path} : {err}"));
+                    self.error = Some(format!("Ouverture de {path} ({}) : {err}", kind.short_name()));
+                    return;
+                }
+            },
+            OutputChoice::Udmx => match udmx::open() {
+                Ok(output) => output,
+                Err(err) => {
+                    self.error = Some(format!("Ouverture du uDMX : {err}"));
                     return;
                 }
             },
         };
+        if let OutputChoice::Port { path, kind } = &choice
+            && self.serial_kinds.get(path) != Some(kind)
+        {
+            self.serial_kinds.insert(path.clone(), *kind);
+            self.file.storage.set_serial_interfaces(&self.serial_kinds);
+        }
         let mut outputs = vec![OutputBinding { universe: self.usb_universe, output: primary, guest: false }];
         self.error = None;
         self.artnet_universes = used_universes(&self.console.show.patch);
@@ -557,40 +673,31 @@ impl FolieApp {
     /// Sortie choisie, en pastille : un clic ouvre la liste des interfaces.
     fn output_chip(&mut self, ui: &mut egui::Ui) {
         let unplugged = !self.snapshot.output_offline.is_empty();
-        let (label, help) = match &self.output {
-            OutputChoice::Virtual => ("Virtuelle".to_string(), "Sortie virtuelle : aucune interface DMX".to_string()),
-            OutputChoice::Port(path) if unplugged => {
-                ("USB Pro débranchée".to_string(), format!("Enttec USB Pro sur {path} : reconnexion automatique dès son retour"))
-            }
-            OutputChoice::Port(path) => {
-                ("USB Pro".to_string(), format!("Enttec USB Pro sur {path}, univers {}", self.usb_universe + 1))
-            }
+        let short = self.output.short_name();
+        let (label, help) = if unplugged && self.output != OutputChoice::Virtual {
+            (format!("{short} débranchée"), format!("{} : reconnexion automatique dès son retour", self.output.describe(self.usb_universe)))
+        } else {
+            (short.to_string(), self.output.describe(self.usb_universe))
         };
         let state = match &self.output {
             _ if unplugged => Some(theme::DANGER),
             OutputChoice::Virtual => None,
-            OutputChoice::Port(_) => Some(theme::GO),
+            _ => Some(theme::GO),
         };
         let response = theme::status_chip(ui, &label, state).on_hover_text(format!("{help} ; clic : choisir la sortie"));
-        let mut choice = None;
+        let mut action = None;
         egui::Popup::menu(&response).show(|ui| {
-            theme::section(ui, "Sortie DMX");
-            if ui.selectable_label(self.output == OutputChoice::Virtual, "Virtuelle (aucune interface)").clicked() {
-                choice = Some(OutputChoice::Virtual);
-            }
-            for port in &self.ports {
-                let text = if port.is_ftdi { format!("{}  [FTDI]", port.path) } else { port.path.clone() };
-                if ui.selectable_label(self.output == OutputChoice::Port(port.path.clone()), text).clicked() {
-                    choice = Some(OutputChoice::Port(port.path.clone()));
-                }
-            }
-            ui.separator();
-            if ui.button("Rechercher les interfaces").clicked() {
-                self.refresh_ports();
-            }
+            action = interface_menu(ui, &self.ports, &self.udmx, &self.output);
         });
-        if let Some(choice) = choice.filter(|c| *c != self.output) {
-            self.select_output(choice);
+        self.interface_action(action);
+    }
+
+    /// Applique un choix du menu des interfaces.
+    fn interface_action(&mut self, action: Option<InterfaceAction>) {
+        match action {
+            Some(InterfaceAction::Refresh) => self.refresh_ports(),
+            Some(InterfaceAction::Choose(choice)) if choice != self.output => self.select_output(choice),
+            _ => {}
         }
     }
 
@@ -753,12 +860,22 @@ mod tests {
     #[test]
     fn startup_picks_the_first_ftdi_interface() {
         let port = |path: &str, is_ftdi| PortCandidate { path: path.into(), is_ftdi, description: None, serial_number: None };
-        assert_eq!(startup_output(&[]), OutputChoice::Virtual);
-        assert_eq!(startup_output(&[port("/dev/cu.Bluetooth", false)]), OutputChoice::Virtual, "pas une interface DMX");
+        let none = BTreeMap::new();
+        assert_eq!(startup_output(&[], &none, &[]), OutputChoice::Virtual);
+        assert_eq!(startup_output(&[port("/dev/cu.Bluetooth", false)], &none, &[]), OutputChoice::Virtual, "pas une interface DMX");
+        let ports = [port("/dev/cu.Bluetooth", false), port("/dev/cu.usbserial-EN1", true)];
         assert_eq!(
-            startup_output(&[port("/dev/cu.Bluetooth", false), port("/dev/cu.usbserial-EN1", true)]),
-            OutputChoice::Port("/dev/cu.usbserial-EN1".into())
+            startup_output(&ports, &none, &[]),
+            OutputChoice::Port { path: "/dev/cu.usbserial-EN1".into(), kind: SerialInterface::UsbPro }
         );
+        let kinds = BTreeMap::from([("/dev/cu.usbserial-EN1".to_string(), SerialInterface::OpenDmx)]);
+        assert_eq!(
+            startup_output(&ports, &kinds, &[]),
+            OutputChoice::Port { path: "/dev/cu.usbserial-EN1".into(), kind: SerialInterface::OpenDmx },
+            "le type choisi la dernière fois pour ce port"
+        );
+        let udmx = [UdmxCandidate { bus: 1, address: 4, serial_number: None }];
+        assert_eq!(startup_output(&ports[..1], &none, &udmx), OutputChoice::Udmx);
     }
 
     fn harness(storage: Storage) -> Harness<'static, FolieApp> {
@@ -4017,7 +4134,7 @@ mod tests {
         use std::sync::atomic::Ordering;
         let mut harness = harness(Storage::disabled());
         let plugged = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        harness.state_mut().output = OutputChoice::Port("/dev/cu.essai".into());
+        harness.state_mut().output = OutputChoice::Port { path: "/dev/cu.essai".into(), kind: SerialInterface::UsbPro };
         let output = Box::new(Pluggable(plugged.clone()));
         harness.state().engine().send(Command::SetOutputs(vec![OutputBinding { universe: 0, output, guest: false }]));
         settle(&mut harness);
@@ -4036,6 +4153,60 @@ mod tests {
         settle(&mut harness);
         harness.get_by_label("USB Pro");
         harness.get_by_label("Enttec USB Pro (essai) reconnectée");
+    }
+
+    #[test]
+    fn output_window_offers_each_interface_type_marked_untested() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Output,
+            placement: Placement::at_size(egui::pos2(40.0, 620.0), egui::vec2(1300.0, 560.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::at(dir.path()), workspace, egui::vec2(1960.0, 1200.0));
+        let port = |path: &str| PortCandidate { path: path.into(), is_ftdi: true, description: None, serial_number: None };
+        // Ports et uDMX simulés : les tests ne regardent pas ce qui est branché sur la machine.
+        harness.state_mut().ports = vec![port("/dev/cu.essai-introuvable")];
+        harness.state_mut().udmx = vec![UdmxCandidate { bus: 1, address: 3, serial_number: Some("42".into()) }];
+        settle(&mut harness);
+
+        harness.get_by_role_and_label(Role::Button, "Virtuelle …").click();
+        harness.run_steps(2);
+        harness.get_by_label("/dev/cu.essai-introuvable  [FTDI]").hover();
+        harness.run_steps(3);
+        harness.get_by_label("Enttec DMX USB Pro et compatibles");
+        harness.get_by_label("DMX4ALL (NanoDMX, Mini-USB-DMX, STAGE-PROFI) — non testée sur matériel");
+        harness.get_by_label("uDMX (Anyma, n° 42) — non testée sur matériel");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("interfaces-menu.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        // Le port n'existe pas : l'ouverture échoue, la sortie ne change pas et le dit.
+        harness.get_by_label("Enttec Open DMX USB, Eurolite USB-DMX512 et clones FTDI — non testée sur matériel").click();
+        settle(&mut harness);
+        assert_eq!(harness.state().output, OutputChoice::Virtual);
+        let error = harness.state().error.clone().unwrap_or_default();
+        assert!(error.starts_with("Ouverture de /dev/cu.essai-introuvable (Open DMX)"), "{error}");
+        assert!(Storage::at(dir.path()).serial_interfaces().is_empty(), "rien de retenu pour un échec");
+
+        // Une interface non testée en service : marquée dans la fenêtre et la pastille.
+        harness.state_mut().output = OutputChoice::Port { path: "/dev/cu.essai".into(), kind: SerialInterface::Dmx4All };
+        let output = Box::new(Pluggable(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))));
+        harness.state().engine().send(Command::SetOutputs(vec![OutputBinding { universe: 0, output, guest: false }]));
+        settle(&mut harness);
+        harness.get_by_role_and_label(Role::Button, "DMX4ALL …");
+        harness.get_by_label("non testée sur matériel");
+        harness.get_by_label("DMX4ALL");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("interface-non-testee.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        // Le type choisi pour un port est retenu.
+        let kinds = BTreeMap::from([("/dev/cu.essai".to_string(), SerialInterface::Dmx4All)]);
+        harness.state().file.storage.set_serial_interfaces(&kinds);
+        assert_eq!(Storage::at(dir.path()).serial_interfaces(), kinds);
     }
 
     #[test]

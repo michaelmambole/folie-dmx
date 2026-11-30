@@ -33,6 +33,9 @@ struct Settings {
     /// Univers de Folie (base 0) envoyé par l'interface USB (un seul univers).
     #[serde(default)]
     usb_universe: usize,
+    /// Type d'interface choisi pour chaque port série (USB Pro, Open DMX, DMX4ALL).
+    #[serde(default)]
+    serial_interfaces: BTreeMap<String, String>,
     /// Télécommande web.
     #[serde(default)]
     remote: RemoteSettings,
@@ -298,6 +301,20 @@ impl Storage {
 
     pub fn set_usb_universe(&self, universe: usize) {
         self.update_settings(|s| s.usb_universe = universe);
+    }
+
+    /// Type d'interface choisi pour chaque port série ; un type inconnu est ignoré.
+    pub fn serial_interfaces(&self) -> BTreeMap<String, folie_dmx::SerialInterface> {
+        self.settings()
+            .serial_interfaces
+            .into_iter()
+            .filter_map(|(path, id)| Some((path, folie_dmx::SerialInterface::from_id(&id)?)))
+            .collect()
+    }
+
+    pub fn set_serial_interfaces(&self, kinds: &BTreeMap<String, folie_dmx::SerialInterface>) {
+        let kinds = kinds.iter().map(|(path, kind)| (path.clone(), kind.id().to_string())).collect();
+        self.update_settings(|s| s.serial_interfaces = kinds);
     }
 
     pub fn sacn(&self) -> SacnSettings {

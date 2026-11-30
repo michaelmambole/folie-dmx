@@ -181,6 +181,22 @@ le casque.
 
 Les destinations se règlent dans le menu Télécommande.
 
+## Interfaces DMX
+
+L'interface se choisit dans la pastille de sortie (en haut à droite) ou par le bouton
+**Interface** de la fenêtre Sortie DMX. Pour un port série, on indique le type d'interface ;
+il est retenu pour ce port.
+
+| Interface | Statut |
+|---|---|
+| Enttec DMX USB Pro et compatibles | essayée sur matériel |
+| Enttec Open DMX USB, Eurolite USB-DMX512 (non PRO), clones FTDI | non testée sur matériel |
+| DMX4ALL (NanoDMX, Mini-USB-DMX, STAGE-PROFI) | non testée sur matériel |
+| uDMX (Anyma) ; sous Windows, pilote WinUSB à installer avec Zadig | non testée sur matériel |
+
+Une interface USB sort un seul univers (réglage « univers » de la fenêtre Sortie DMX) ;
+les autres partent en Art-Net.
+
 ## Abréviations
 
 | Mot | S'écrit aussi |

@@ -17,6 +17,8 @@ folie-show = { path = "crates/folie-show" }
 folie-remote = { path = "crates/folie-remote" }
 folie-audio = { path = "crates/folie-audio" }
 serialport = { version = "4.7", default-features = false }
+# libusb compilée en statique : rien à installer, rien de plus à signer.
+rusb = { version = "0.9", features = ["vendored"] }
 crossbeam-channel = "0.5"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

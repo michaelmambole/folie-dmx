@@ -1,13 +1,13 @@
 # Folie-DMX
 
 Logiciel de contrôle lumière inspiré des standards de l'industrie, écrit en Rust,
-avec sortie sur Enttec DMX USB Pro.
+avec sortie sur interface USB-DMX (Enttec DMX USB Pro et autres, voir plus bas), Art-Net et sACN.
 
 ## Structure
 
 | Crate | Rôle |
 |---|---|
-| `crates/folie-dmx` | Types DMX (`Universe`), trait `DmxOutput`, Enttec USB Pro, Art-Net, sACN |
+| `crates/folie-dmx` | Types DMX (`Universe`), trait `DmxOutput`, interfaces USB (Enttec USB Pro, Open DMX, DMX4ALL, uDMX), Art-Net, sACN |
 | `crates/folie-fixture` | Modèle de fixtures, import OFL, patch, rendu attributs → DMX |
 | `crates/folie-show` | Fichier de show `.folie` : lecture, écriture atomique |
 | `crates/folie-control` | Console : sélection, groupes, presets, ligne de commande |
@@ -32,7 +32,28 @@ cargo run -- ports                                   # lister les ports (FTDI en
 cargo run -- test                                    # sortie virtuelle, canaux 1-4
 cargo run -- info --port /dev/cu.usbserial-XXXX      # interroger l'USB Pro
 cargo run -- test --port /dev/cu.usbserial-XXXX --channels 1-8 --seconds 20
+cargo run -- test --port /dev/cu.usbserial-XXXX --interface open-dmx   # ou dmx4all
+cargo run -- test --interface udmx
 ```
+
+## Interfaces DMX prises en charge
+
+Une interface USB sort un univers (réglable dans la fenêtre **Sortie DMX**) ; les autres
+univers partent en Art-Net. L'interface se choisit dans la pastille de sortie de la barre du
+haut ou dans la fenêtre Sortie DMX : pour chaque port série, on indique le type d'interface
+(souvent la même puce FTDI, impossible à distinguer automatiquement). Le type choisi pour un
+port est retenu ; au lancement, Folie ouvre le premier port FTDI avec ce type (USB Pro par
+défaut), sinon un uDMX s'il y en a un.
+
+| Interface | Statut | Notes |
+|---|---|---|
+| **Enttec DMX USB Pro** et compatibles | ✅ essayée sur matériel | 250 000 bauds, ~25 trames/s |
+| **Enttec Open DMX USB**, Eurolite USB-DMX512 (non PRO), clones FTDI simples | ⚠️ non testée sur matériel | l'ordinateur produit le DMX (break, MAB, 513 octets à 250 000 bauds 8N2, 40 trames/s) dans un thread ; break et MAB durent ~1 ms à cause de la latence USB |
+| **DMX4ALL** (NanoDMX, Mini-USB-DMX, USB-DMX STAGE-PROFI MK2/MK3) | ⚠️ non testée sur matériel | protocole de la [page officielle](https://www.dmx4all.de/third-party-developers/) : 38 400 bauds, blocs `0xFF` ; seuls les canaux qui changent partent ; les anciens modèles à 19 200 bauds ne sont pas gérés |
+| **uDMX** (Anyma) et copies | ⚠️ non testée sur matériel | libusb intégrée (rien à installer sur Mac) ; **Windows : associer le pilote WinUSB avec [Zadig](https://zadig.akeo.ie)** |
+| Art-Net, sACN | ✅ | réseau, en plus de l'interface USB |
+
+Détails et limites de chaque pilote en tête de son fichier dans `crates/folie-dmx/src/`.
 
 Les commandes (ligne `Folie>`, macros, cues, télécommande) sont décrites dans
 [docs/commandes.md](docs/commandes.md), aussi affiché dans Folie : touche F1, bouton `?`

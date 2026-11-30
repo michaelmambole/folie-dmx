@@ -18,6 +18,9 @@ Objectif : une console utilisable en spectacle en **6 à 9 mois**, puis enrichis
   exige le Blanc à 0 (ses blancs 1 à 10 aussi RGB à fond) : Blanc à 0 par défaut, et remis à 0 tout
   seul dès qu'on utilise la roue (extension `folieTurnsOff` dans la fiche) ; défilement dès 251.
 - [x] Reconnexion automatique si l'interface est débranchée (une tentative par seconde, alerte rouge jusqu'au retour)
+- [x] Autres interfaces USB, écrites d'après la documentation (2026-11-30), **à essayer sur matériel** :
+  Enttec Open DMX USB et clones FTDI (DMX produit par l'ordinateur), DMX4ALL (protocole série officiel),
+  uDMX (libusb statique ; WinUSB via Zadig sous Windows). Type d'interface choisi par port série.
 
 ## Phase 2 — Interface et patch (≈ 1 à 1,5 mois)
 - [x] Interface graphique **egui** : moniteur 512 canaux, banque de 16 faders par page,

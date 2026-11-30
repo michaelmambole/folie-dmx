@@ -647,6 +647,7 @@ impl FolieApp {
         let mut sacn = self.sacn.clone();
         let mut usb_universe = self.usb_universe;
         let universes = super::used_universes(&self.console.show.patch);
+        let mut interface = None;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -656,7 +657,18 @@ impl FolieApp {
                 let errors = egui::RichText::new(format!("erreurs {}", snapshot.output_errors));
                 ui.label(if snapshot.output_errors > 0 { errors.color(theme::DANGER) } else { errors.color(theme::MUTED) });
                 ui.add_space(8.0);
-                let label = ui.label(egui::RichText::new("USB Pro : univers").color(theme::MUTED));
+                ui.label(egui::RichText::new("Interface").color(theme::MUTED));
+                let menu = ui.menu_button(format!("{} …", self.output.short_name()), |ui| {
+                    super::interface_menu(ui, &self.ports, &self.udmx, &self.output)
+                });
+                menu.response.on_hover_text(self.output.describe(usb_universe));
+                interface = menu.inner.flatten();
+                if self.output.untested() {
+                    let text = folie_dmx::interface::UNTESTED;
+                    ui.label(egui::RichText::new(text).size(12.0).color(theme::EXECUTOR))
+                        .on_hover_text("Écrite d'après la documentation, jamais essayée sur une vraie interface : dites-nous si elle marche.");
+                }
+                let label = ui.label(egui::RichText::new("univers").color(theme::MUTED));
                 let mut number = usb_universe + 1;
                 ui.add(egui::DragValue::new(&mut number).range(1..=folie_engine::MAX_UNIVERSES))
                     .labelled_by(label.id)
@@ -703,6 +715,7 @@ impl FolieApp {
             self.usb_universe = usb_universe;
             self.artnet_changed();
         }
+        self.interface_action(interface);
     }
 
     /// Affiche le résultat d'une action dans la ligne de commande ; le show est
