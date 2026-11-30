@@ -55,7 +55,9 @@ impl FolieApp {
         self.midi = None;
         self.midi_view.learning = None;
         if self.midi_settings.enabled {
-            match MidiServer::start(&self.midi_settings) {
+            // Les tests n'ouvrent pas le MIDI du système : messages injectés seulement.
+            let server = if cfg!(test) { Ok(MidiServer::detached(&self.midi_settings)) } else { MidiServer::start(&self.midi_settings) };
+            match server {
                 Ok(server) => self.midi = Some(server),
                 Err(err) => {
                     self.midi_settings.enabled = false;
@@ -101,7 +103,8 @@ impl FolieApp {
     }
 
     pub(super) fn midi_window(&mut self, ui: &mut egui::Ui) {
-        let (inputs, outputs) = self.midi_view.ports.get_or_insert_with(ports).clone();
+        // Les tests ne lisent pas les ports MIDI du système.
+        let (inputs, outputs) = self.midi_view.ports.get_or_insert_with(|| if cfg!(test) { Default::default() } else { ports() }).clone();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());

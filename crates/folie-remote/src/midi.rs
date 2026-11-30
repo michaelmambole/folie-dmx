@@ -407,12 +407,8 @@ impl MtcReader {
 
 /// Ports MIDI présents : (entrées, sorties).
 pub fn ports() -> (Vec<String>, Vec<String>) {
-    let inputs = midir::MidiInput::new("Folie-DMX")
-        .map(|m| m.ports().iter().filter_map(|p| m.port_name(p).ok()).collect())
-        .unwrap_or_default();
-    let outputs = midir::MidiOutput::new("Folie-DMX")
-        .map(|m| m.ports().iter().filter_map(|p| m.port_name(p).ok()).collect())
-        .unwrap_or_default();
+    let inputs = input_client().map(|m| m.ports().iter().filter_map(|p| m.port_name(p).ok()).collect()).unwrap_or_default();
+    let outputs = output_client().map(|m| m.ports().iter().filter_map(|p| m.port_name(p).ok()).collect()).unwrap_or_default();
     (inputs, outputs)
 }
 
@@ -441,21 +437,68 @@ pub struct Handled {
     pub learned: Option<Control>,
 }
 
+/// Essais de création d'un client MIDI du système. Sous macOS, CoreMIDI refuse parfois
+/// d'en créer un (« MIDI support could not be initialized ») quand plusieurs programmes
+/// l'appellent au même moment ou que son serveur démarre : un nouvel essai passe.
+const CLIENT_ATTEMPTS: u32 = 4;
+
+/// Client d'entrée MIDI, avec quelques nouveaux essais si le système le refuse d'abord.
+fn input_client() -> Result<midir::MidiInput, String> {
+    retry(|| midir::MidiInput::new("Folie-DMX").map_err(|e| e.to_string()))
+}
+
+fn output_client() -> Result<midir::MidiOutput, String> {
+    retry(|| midir::MidiOutput::new("Folie-DMX").map_err(|e| e.to_string()))
+}
+
+fn retry<T>(mut create: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let mut attempt = 1;
+    loop {
+        match create() {
+            Ok(client) => return Ok(client),
+            Err(e) if attempt >= CLIENT_ATTEMPTS => return Err(format!("MIDI indisponible : {e}")),
+            Err(e) => {
+                log::warn!("MIDI : {e}, nouvel essai");
+                std::thread::sleep(std::time::Duration::from_millis(100 * attempt as u64));
+                attempt += 1;
+            }
+        }
+    }
+}
+
 impl MidiServer {
-    pub fn start(settings: &MidiSettings) -> Result<Self, String> {
+    /// Serveur sans aucun port ni client MIDI du système : les messages arrivent seulement
+    /// par [`MidiServer::inject`]. Pour les tests, qui ne doivent pas dépendre de CoreMIDI.
+    pub fn detached(settings: &MidiSettings) -> Self {
         let (sender, events) = unbounded();
+        Self {
+            _inputs: Vec::new(),
+            output: Mutex::new(None),
+            events,
+            sender,
+            settings: settings.clone(),
+            learning: Mutex::new(false),
+            mtc: Mutex::new(MtcReader::default()),
+            timecode: Arc::new(Mutex::new(None)),
+            sent: Mutex::new(HashMap::new()),
+            opened: Vec::new(),
+        }
+    }
+
+    pub fn start(settings: &MidiSettings) -> Result<Self, String> {
+        let mut server = Self::detached(settings);
         let mut connections = Vec::new();
         let mut opened = Vec::new();
-        let probe = midir::MidiInput::new("Folie-DMX").map_err(|e| format!("MIDI indisponible : {e}"))?;
+        let probe = input_client()?;
         for port in probe.ports() {
             let Ok(name) = probe.port_name(&port) else { continue };
             if !settings.inputs.is_empty() && !settings.inputs.contains(&name) {
                 continue;
             }
-            let mut input = midir::MidiInput::new("Folie-DMX").map_err(|e| e.to_string())?;
+            let mut input = input_client()?;
             // Le SysEx (MSC, image MTC complète) et le timecode sont filtrés par défaut.
             input.ignore(midir::Ignore::ActiveSense);
-            let tx = sender.clone();
+            let tx = server.sender.clone();
             match input.connect(&port, "Folie-DMX", move |_, bytes, _| {
                 if let Some(event) = decode(bytes) {
                     let _ = tx.send(event);
@@ -471,25 +514,17 @@ impl MidiServer {
         let output = if settings.output.is_empty() {
             None
         } else {
-            let out = midir::MidiOutput::new("Folie-DMX").map_err(|e| e.to_string())?;
+            let out = output_client()?;
             let port = out.ports().into_iter().find(|p| out.port_name(p).ok().as_deref() == Some(settings.output.as_str()));
             match port {
                 Some(port) => Some(out.connect(&port, "Folie-DMX").map_err(|e| format!("sortie {} : {e}", settings.output))?),
                 None => return Err(format!("sortie MIDI « {} » absente", settings.output)),
             }
         };
-        Ok(Self {
-            _inputs: connections,
-            output: Mutex::new(output),
-            events,
-            sender,
-            settings: settings.clone(),
-            learning: Mutex::new(false),
-            mtc: Mutex::new(MtcReader::default()),
-            timecode: Arc::new(Mutex::new(None)),
-            sent: Mutex::new(HashMap::new()),
-            opened,
-        })
+        server._inputs = connections;
+        server.output = Mutex::new(output);
+        server.opened = opened;
+        Ok(server)
     }
 
     /// Message comme s'il venait d'un port (tests, ou un autre fil).
@@ -613,6 +648,24 @@ pub fn feedback(mappings: &[Mapping], console: &Console, snapshot: &Snapshot) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un refus passager du système (CoreMIDI) est réessayé ; un refus durable est rendu.
+    #[test]
+    fn client_creation_is_retried() {
+        let mut calls = 0;
+        let made = retry(|| {
+            calls += 1;
+            if calls < 3 { Err("MIDI support could not be initialized".into()) } else { Ok(calls) }
+        });
+        assert_eq!(made, Ok(3));
+        let mut calls = 0;
+        let refused: Result<(), String> = retry(|| {
+            calls += 1;
+            Err("non".into())
+        });
+        assert_eq!(calls, CLIENT_ATTEMPTS);
+        assert_eq!(refused, Err("MIDI indisponible : non".into()));
+    }
 
     /// Un fader associé au Grand Master le règle, et reçoit sa valeur en retour.
     #[test]

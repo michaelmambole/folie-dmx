@@ -502,7 +502,6 @@ fn midi_controller_drives_executors() {
     let go = Control::Note { channel: 0, number: 36 };
     let settings = MidiSettings {
         enabled: true,
-        // Aucun vrai port dans les tests : les messages sont injectés.
         inputs: vec!["(aucun port)".into()],
         mappings: vec![
             Mapping { control: fader, target: Target::Fader { slot: 1 } },
@@ -510,7 +509,9 @@ fn midi_controller_drives_executors() {
         ],
         ..Default::default()
     };
-    let midi = MidiServer::start(&settings).unwrap();
+    // Aucun client CoreMIDI dans les tests : les messages sont injectés. (Créer un vrai
+    // client échouait parfois sous macOS quand plusieurs tests tournaient en même temps.)
+    let midi = MidiServer::detached(&settings);
     assert!(midi.opened.is_empty());
 
     midi.inject(&[0xB0, 7, 51]); // 40 %
