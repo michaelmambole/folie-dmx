@@ -183,7 +183,8 @@ mod tests {
                 });
             });
         });
-        harness.run();
+        // theme::apply à chaque image redemande un dessin : on n'attend pas qu'elle se pose.
+        harness.run_steps(4);
         harness.render().expect("rendu").save(std::path::Path::new(&dir).join("logo.png")).expect("écriture du logo");
     }
 

@@ -187,7 +187,7 @@ impl AutoPlacer {
     }
 }
 
-fn viewport_id(kind: WindowKind) -> ViewportId {
+pub(super) fn viewport_id(kind: WindowKind) -> ViewportId {
     ViewportId::from_hash_of(("folie-window", kind))
 }
 

@@ -82,6 +82,12 @@ impl AddressCache {
         }
         self.read.as_ref().map_or(&[], |(_, list)| list)
     }
+
+    /// Liste imposée, jamais relue : des adresses stables sur les captures du manuel.
+    #[cfg(test)]
+    pub fn fixed(addresses: Vec<LocalAddress>) -> Self {
+        Self { read: Some((Instant::now() + Duration::from_secs(365 * 24 * 3600), addresses)) }
+    }
 }
 
 #[cfg(test)]

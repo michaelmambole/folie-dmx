@@ -24,6 +24,8 @@ use crate::theme;
 mod about;
 mod file;
 mod help;
+#[cfg(test)]
+mod manual;
 mod midi;
 mod remote;
 mod sound;

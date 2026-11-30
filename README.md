@@ -3,6 +3,14 @@
 Logiciel de contrôle lumière inspiré des standards de l'industrie, écrit en Rust,
 avec sortie sur interface USB-DMX (Enttec DMX USB Pro et autres, voir plus bas), Art-Net et sACN.
 
+## Manuel
+
+Le **manuel utilisateur** (PDF, en français) est joint à chaque
+[release](https://github.com/michaelmambole/folie-dmx/releases) : installation, interfaces
+et Art-Net, patch, programmation, cues et executors, sons, télécommande, OSC et MIDI,
+référence des commandes. Ses sources sont dans [docs/manuel/](docs/manuel/README.md) ;
+`scripts/manuel.sh` refait ses captures d'écran et le PDF.
+
 ## Structure
 
 | Crate | Rôle |
@@ -206,7 +214,8 @@ Réactions par executor, enregistrées dans le show : *Pas sur le beat* (Go tous
 ## Tests
 
 Tests : `cargo test`. Pour enregistrer une image de l'interface pendant le test
-d'interface : `FOLIE_UI_CAPTURE=<dossier> cargo test -p folie-app`.
+d'interface : `FOLIE_UI_CAPTURE=<dossier> cargo test -p folie-app`. Les captures du manuel
+viennent d'un test à part, lancé par `scripts/manuel.sh`.
 
 Voir [ROADMAP.md](ROADMAP.md) pour la suite.
 

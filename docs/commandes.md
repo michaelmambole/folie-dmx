@@ -347,6 +347,9 @@ Hors de la ligne de commande :
 | R | le programmer lâche la sélection |
 | Maj-R | Release : la sélection est marquée relâchée, pour la prochaine cue |
 | F1 | cette aide |
+
+Avec Cmd sur Mac, Ctrl sous Windows :
+
 | Mac | Windows | Effet |
 |---|---|---|
 | Cmd 1, Cmd 2… | Ctrl 1, Ctrl 2… | ouvre ou ferme une fenêtre (voir le menu Fenêtres) |

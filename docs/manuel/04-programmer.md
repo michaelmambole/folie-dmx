@@ -1,0 +1,211 @@
+# Sélection, programmer, groupes, presets et effets
+
+## Sélectionner
+
+Tout commence par une **sélection** : les fixtures sur lesquelles on va agir. On
+sélectionne :
+
+- à la souris, dans les fenêtres **Patch**, **Fixtures** ou **Scène**, ou en cliquant un
+  **groupe** ;
+- au clavier, dans la ligne de commande :
+
+| Commande | Effet |
+|---|---|
+| `Fixture 1` | la fixture 1 |
+| `Fixture 1 Thru 4` | les fixtures 1 à 4 |
+| `Fixture 1 + 3 - 2` | ajoute la 3, retire la 2 |
+| `Fixture 31.3` | la cellule 3 de la fixture 31 |
+| `Group 2` | le contenu du groupe 2 |
+| `Group 1 + Fixture 11` | groupes et fixtures se mélangent |
+
+Les mots s'abrègent : `fi 1 t 4` vaut `Fixture 1 Thru 4`. **Tab** complète le mot en
+cours, et les flèches haut et bas rappellent les commandes déjà tapées.
+
+L'ordre dans lequel on sélectionne est gardé : il sert notamment à étaler les effets
+d'une fixture à l'autre.
+
+## Le Programmer
+
+Dès qu'une sélection existe, la fenêtre principale montre le **Programmer** : le titre
+(« 4 sélectionnées », et le type), les numéros sélectionnés, puis tous les paramètres,
+rangés par famille.
+
+![Le Programmer : quatre lyres, avec dimmer, position et couleur réglés.](captures/programmer.png){width=100%}
+
+Chaque paramètre a une barre qu'on glisse à la souris, et sa valeur en % (ou en DMX, ou
+en degrés pour pan et tilt). Pour les paramètres à plages (shutter, roue de couleurs,
+programmes…), un menu propose les fonctions de l'appareil par leur nom (« Ouvert »,
+« Strobe »…).
+
+La couleur du nom dit d'où vient la valeur :
+
+| Couleur | Origine |
+|---|---|
+| rouge | le **programmer** : vous l'avez réglée |
+| orange | un **executor** qui joue |
+| violet | un **effet** |
+| gris | la valeur **par défaut** de l'appareil |
+
+- **Option-clic / Alt-clic** sur une barre relâche ce paramètre : il revient à ce que jouent les
+  executors, ou à sa valeur par défaut.
+- Un clic sur le titre d'une famille (DIMMER, POSITION…) la replie ou la déplie.
+- **Full** : dimmer à 100 % et shutter ouvert.
+
+### Donner des valeurs au clavier
+
+| Commande | Effet |
+|---|---|
+| `Fixture 1 Thru 4 At 50` | dimmer à 50 % |
+| `At 70` | sur la sélection en cours |
+| `Group 2 At Full` | à 100 % |
+| `At + 10`, `At - 10` | 10 points de plus ou de moins |
+| `Fixture 11 Attribute "Pan" At 50` | un autre paramètre, par son nom |
+| `Preset 4.1` | applique un preset |
+
+Une sélection tapée complète la précédente, sauf après une valeur : `Fixture 1 At 50` puis
+`Fixture 2` repart de zéro.
+
+### La couleur
+
+Pour les appareils à LED, le cadre **Couleur** propose un sélecteur : un carré (saturation
+et luminosité) et une bande (teinte). L'aperçu **visée** montre la couleur demandée,
+**actuelle** celle que sort réellement l'appareil. Des pastilles donnent les couleurs
+courantes en un clic.
+
+**Gélatines** ouvre les nuanciers **Lee** et **Rosco** : on cherche une gélatine par sa
+référence ou son nom, et Folie en reproduit la teinte (approchée) avec les LED.
+
+### Vider le programmer
+
+Le programmer garde les valeurs réglées tant qu'on ne le vide pas : elles passent
+par-dessus les executors.
+
+| Action | Effet |
+|---|---|
+| `Clear` | vide la sélection ; une seconde fois, vide le programmer |
+| `ClearAll`, ou la touche **CLEAR** | vide la sélection et le programmer d'un coup |
+| touche **R**, ou **Relâcher** | le programmer lâche la sélection, qui revient aux executors ou à ses valeurs par défaut |
+
+### Release : enregistrer un « rien »
+
+**Release** (Maj R, ou la commande `Release`) marque la sélection comme **relâchée** :
+la prochaine cue enregistrée la relâchera, c'est-à-dire qu'à cette cue, la séquence cesse
+de tenir ces fixtures. C'est l'outil pour rendre la main dans une séquence qui suit les
+valeurs d'une cue à l'autre (voir *Tracking*).
+
+## Blind : préparer sans toucher la scène
+
+En **Blind** (touche BLIND, ou commande `Blind`), on travaille dans un programmer à part :
+rien de ce que l'on règle ne sort, mais **Store** l'enregistre. La scène garde le
+programmer « live ». C'est l'outil pour préparer la cue suivante pendant que la
+représentation continue.
+
+![BLIND allumé dans la barre du haut.](captures/barre-blind.png){width=100%}
+
+Un bandeau bleu « BLIND » rappelle dans le Programmer qu'on est en blind. On en sort par
+la même touche, ou par `Blind Off`.
+
+## Highlight : repérer la sélection
+
+**Highlight** (touche H, bouton HIGHLIGHT ou commande `Highlight`) allume la sélection à
+fond, ouverte et en blanc : dimmer à 100 %, shutter ouvert, couleurs, gobos, prisme et
+iris à leur valeur par défaut. La position et le zoom ne bougent pas.
+
+![HIGHLIGHT allumé (jaune) dans la barre du haut.](captures/barre-highlight.png){width=100%}
+
+Le highlight passe par-dessus le programmer et les executors, mais **rien n'est
+enregistré** : un Store garde les valeurs du programmer. Le Grand Master et le Blackout
+restent maîtres.
+
+Pour faire le point projecteur par projecteur : sélectionnez toutes les lyres, allumez le
+highlight, puis **flèche droite** (`Next`) ne garde que la fixture suivante, **flèche
+gauche** (`Previous`) la précédente, en boucle. `All` rend la sélection entière.
+`Highlight Off` (ou H) l'éteint.
+
+## Oops : annuler
+
+**Oops** (commande `Oops`, ou Cmd Z / Ctrl Z hors de la ligne de commande) annule la dernière
+opération de programmation. On remonte ainsi jusqu'à 30 opérations, une par une.
+
+Oops annule les Store, Delete, Update, Label, Copy et Move ; les valeurs données au
+programmer ; les réglages faits à la souris (temps et départ d'une cue, éditions dans
+Tracking ou les faders, patch). Un glissé compte pour une seule opération.
+
+Oops n'annule pas le **jeu** : Go, Back, Off, faders d'executors, Blackout, Grand Master,
+tempo, page. Il ne fait pas entrer ni sortir du Blind. Ouvrir un show oublie l'historique.
+
+## Groupes
+
+Un **groupe** garde une sélection, dans son ordre, pour la retrouver d'un clic : les
+trads de face, les lyres, les PAR du sol.
+
+![La fenêtre Groupes du show de démonstration.](captures/groupes.png){width=60%}
+
+- **Enregistrer** : sélectionnez, puis **Store** et un clic sur une case libre ; ou
+  tapez `Store Group 3 "Lyres"`. Un groupe existant est remplacé.
+- **Rappeler** : un clic sur la case, ou `Group 3`.
+- **Renommer, supprimer** : clic droit sur la case, ou `Label Group 3 "Jardin"`,
+  `Delete Group 3`.
+
+Une pastille sur la case indique comment le groupe correspond à la sélection en cours :
+jaune quand il est exactement la sélection, verte quand il la contient entière, ambre
+quand il en contient une partie.
+
+## Presets
+
+Un **preset** garde une valeur pour la réutiliser : une couleur, une position, un réglage
+de faisceau. Les presets sont rangés par **famille**, numérotées comme sur la grandMA2 :
+
+| Famille | Numéro |
+|---|---|
+| Dimmer | 1 |
+| Position | 2 |
+| Gobo | 3 |
+| Couleur | 4 |
+| Faisceau | 5 |
+| Focus | 6 |
+| Contrôle | 7 |
+
+Le preset 4.2 est donc la case 2 des couleurs.
+
+![La fenêtre Presets, famille Couleur.](captures/presets.png){width=60%}
+
+- **Enregistrer** : réglez les valeurs, puis `Store Preset 4.1 "Rouge"`, ou **Store** et un
+  clic sur une case de l'onglet voulu. Seules les valeurs de cette famille entrent dans
+  le preset.
+- **Appliquer** : sélectionnez des fixtures, puis un clic sur la case, ou `Preset 4.1`.
+- **Renommer, supprimer** : clic droit, ou `Label Preset 4.1 "…"`, `Delete Preset 4.1`.
+
+Une cue enregistrée avec un preset s'en souvient : si l'on modifie le preset plus tard,
+toutes les cues qui l'utilisent suivent (la fenêtre Tracking affiche alors « P4.1 » au lieu
+d'une valeur). Une pastille rouge sur la case signale un preset présent dans le
+programmer.
+
+## Effets
+
+Un **effet** fait varier des paramètres en boucle : un cercle de lyres, une vague
+d'intensité, un arc-en-ciel. La fenêtre **Effets** (Cmd 7 / Ctrl 7) les rassemble.
+
+![La fenêtre Effets : un Cercle en cours sur les lyres.](captures/effets.png){width=80%}
+
+- **Tempo** : le tempo du show, en BPM, sur lequel les effets et les chenillards se
+  calent. **Tap** : tapez en rythme pour le régler ; ou `Tempo 128`.
+- **Modèles** : sélectionnez des fixtures puis cliquez un modèle, ou tapez `Effect 4`.
+  1 Sinus dimmer, 2 Chenillard, 3 Vague, 4 Cercle, 5 Arc-en-ciel, 6 Pulse,
+  7 Scintillement.
+- **En cours dans le programmer** : chaque effet lancé, avec ses réglages :
+  - **Vitesse** : en temps du tempo, ou en hertz ;
+  - **Éventail** : le décalage de phase d'une fixture à l'autre, dans l'ordre de
+    sélection ;
+  - **Ailes** et **Blocs** : répètent ou groupent l'éventail ;
+  - **Fondus** d'entrée et de sortie : l'effet grandit à son lancement et s'efface à son
+    arrêt au lieu de couper net ;
+  - pour chaque paramètre : la forme (Sinus, Rampe montante ou descendante, Carré,
+    Triangle, Aléatoire), **Absolu** (des valeurs fixes) ou **Relatif** (autour de la
+    valeur actuelle), l'amplitude (« de… à… ») et la **phase**.
+- **Au pool** range l'effet réglé dans **Mes effets**, pour le relancer d'un clic.
+  **Arrêter** l'arrête.
+
+Les effets du programmer apparaissent aussi en pastilles violettes dans le Programmer ;
+un clic sur une pastille arrête l'effet. Un effet présent dans le programmer est
+enregistré dans la cue suivante, comme une valeur.
