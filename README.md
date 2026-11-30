@@ -1,7 +1,94 @@
-# Folie-DMX
+<p align="center">
+  <img src="docs/manuel/captures/icone.png" width="112" alt="">
+</p>
 
-Logiciel de contrôle lumière inspiré des standards de l'industrie, écrit en Rust,
-avec sortie sur interface USB-DMX (Enttec DMX USB Pro et autres, voir plus bas), Art-Net et sACN.
+<h1 align="center">Folie-DMX</h1>
+
+<p align="center">
+  <b>Console lumière libre pour le spectacle, sur Mac et Windows.</b><br>
+  Programmer, cues et executors à la manière des grandes consoles, sons intégrés,<br>
+  Art-Net, sACN, interfaces USB-DMX, MIDI, OSC et télécommande sur téléphone.
+</p>
+
+<p align="center">
+  <a href="https://github.com/michaelmambole/folie-dmx/releases"><img alt="Version" src="https://img.shields.io/github/v/release/michaelmambole/folie-dmx?include_prereleases&label=version&color=f0a030"></a>
+  <img alt="macOS 10.13+ et Windows 10+" src="https://img.shields.io/badge/macOS%2010.13%2B%20%C2%B7%20Windows%2010%2B-333">
+  <a href="LICENSE"><img alt="Licence GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-3a7"></a>
+  <a href="https://github.com/michaelmambole/folie-dmx/actions"><img alt="Compilation" src="https://img.shields.io/github/actions/workflow/status/michaelmambole/folie-dmx/windows.yml?branch=master&label=Windows"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/michaelmambole/folie-dmx/releases"><b>Télécharger</b></a> ·
+  <a href="https://github.com/michaelmambole/folie-dmx/releases"><b>Manuel PDF</b></a> ·
+  <a href="docs/commandes.md">Commandes</a> ·
+  <a href="ROADMAP.md">Feuille de route</a>
+</p>
+
+<p align="center">
+  <img src="docs/manuel/captures/accueil-patche.png" width="900" alt="Fenêtre principale de Folie-DMX : barre STORE, CLEAR, BLIND, HIGHLIGHT, BLACKOUT, Grand Master et GO">
+</p>
+
+## Télécharger
+
+Chaque [release](https://github.com/michaelmambole/folie-dmx/releases) contient :
+
+| Fichier | Pour |
+|---|---|
+| `Folie-DMX-…-macOS-universal.dmg` | Mac Intel et Apple Silicon, macOS 10.13 et plus. Signé et notarisé par Apple. |
+| `Folie-DMX-…-Windows-x64.zip` | Windows 10 et 11, 64 bits. Exécutable signé. |
+| `Folie-DMX-…-manuel.pdf` | Le manuel utilisateur illustré, en français. |
+
+Sous Windows, SmartScreen peut encore afficher un avertissement le temps que le certificat
+gagne en réputation : « Informations complémentaires », puis « Exécuter quand même ».
+
+Le projet est en **pré-version** : utilisable, mais à essayer en répétition avant de lui
+confier un spectacle.
+
+## Ce que fait Folie-DMX
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/manuel/captures/executors.png" alt="Fenêtre Executors">
+<b>Cues et executors.</b> Séquences avec tracking, départs Go, Follow ou Wait, temps par
+paramètre, chenillards, modes Flash, Swop, Kill, pages, Grand Master, Oops.
+</td>
+<td width="50%" valign="top">
+<img src="docs/manuel/captures/tracking.png" alt="Fenêtre Tracking">
+<b>Tracking.</b> Chaque paramètre, cue par cue : ce que la cue change et ce qu'elle suit.
+On édite au clic droit, ou on recharge une cue (<code>At Cue</code>) puis <code>Update</code>.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/manuel/captures/faders-cue-suivante.png" alt="Sortie DMX et faders">
+<b>Sortie DMX.</b> Plusieurs univers en Art-Net, sACN, interface USB. Mode <i>invité</i>
+pour jouer à côté d'une grandMA2. Les faders montrent et éditent la cue suivante en bleu.
+</td>
+<td valign="top">
+<img src="docs/manuel/captures/scene.png" alt="Vue de scène 3D">
+<b>Scène.</b> Une vue 3D des projecteurs, faisceaux et couleurs compris, pour préparer
+sans être en salle.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/manuel/captures/sons.png" alt="Fenêtre Sons">
+<b>Sons.</b> Lecture intégrée (WAV, AIFF, FLAC, MP3…) avec entrée et sortie, fondus,
+enchaînements, marqueurs qui lancent des cues, pré-écoute au casque.
+</td>
+<td valign="top">
+<img src="docs/manuel/captures/patch.png" alt="Patch">
+<b>Patch et fiches.</b> Bibliothèque Open Fixture Library, recherche en ligne, import GDTF,
+éditeur de fiches.
+</td>
+</tr>
+</table>
+
+Et aussi : ligne de commande à la syntaxe grandMA2 (avec complétion et aide F1), groupes,
+presets, effets, macros, Blind, Highlight, télécommande web sur téléphone, OSC (dont Reaper),
+MIDI (MiniLab 3, apprentissage, MSC, timecode MTC), réaction au son, sauvegarde automatique
+et copies de secours.
 
 ## Manuel
 
@@ -11,38 +98,9 @@ et Art-Net, patch, programmation, cues et executors, sons, télécommande, OSC e
 référence des commandes. Ses sources sont dans [docs/manuel/](docs/manuel/README.md) ;
 `scripts/manuel.sh` refait ses captures d'écran et le PDF.
 
-## Structure
-
-| Crate | Rôle |
-|---|---|
-| `crates/folie-dmx` | Types DMX (`Universe`), trait `DmxOutput`, interfaces USB (Enttec USB Pro, Open DMX, DMX4ALL, uDMX), Art-Net, sACN |
-| `crates/folie-fixture` | Modèle de fixtures, import OFL, patch, rendu attributs → DMX |
-| `crates/folie-show` | Fichier de show `.folie` : lecture, écriture atomique |
-| `crates/folie-control` | Console : sélection, groupes, presets, ligne de commande |
-| `crates/folie-audio` | Réaction au son : entrée audio, niveaux par bande, beat, tempo |
-| `crates/folie-remote` | Télécommande web (axum, WebSocket, page embarquée) et OSC |
-| `crates/folie-engine` | Moteur temps réel : thread dédié à ~44 Hz, commandes par canal, état publié |
-| `crates/folie-cli` | Binaire `folie` : diagnostic et tests matériels |
-| `crates/folie-app` | Binaire `folie-dmx` : interface graphique (egui) |
-
-Principe clé : **le moteur ne dépend jamais de l'interface**. Il reçoit des commandes
-et publie un instantané de son état ; une interface lente ne peut pas faire
-saccader la sortie DMX.
-
-## Essayer
-
-Rust 1.95 minimum (`rustup update`).
-
-```bash
-cargo run -p folie-app                               # interface graphique
-
-cargo run -- ports                                   # lister les ports (FTDI en premier)
-cargo run -- test                                    # sortie virtuelle, canaux 1-4
-cargo run -- info --port /dev/cu.usbserial-XXXX      # interroger l'USB Pro
-cargo run -- test --port /dev/cu.usbserial-XXXX --channels 1-8 --seconds 20
-cargo run -- test --port /dev/cu.usbserial-XXXX --interface open-dmx   # ou dmx4all
-cargo run -- test --interface udmx
-```
+Les commandes (ligne `Folie>`, macros, cues, télécommande) sont décrites dans
+[docs/commandes.md](docs/commandes.md), aussi affiché dans Folie : touche F1, bouton `?`
+à côté de la ligne de commande, ou `?` tapé dedans.
 
 ## Interfaces DMX prises en charge
 
@@ -62,10 +120,6 @@ défaut), sinon un uDMX s'il y en a un.
 | Art-Net, sACN | ✅ | réseau, en plus de l'interface USB |
 
 Détails et limites de chaque pilote en tête de son fichier dans `crates/folie-dmx/src/`.
-
-Les commandes (ligne `Folie>`, macros, cues, télécommande) sont décrites dans
-[docs/commandes.md](docs/commandes.md), aussi affiché dans Folie : touche F1, bouton `?`
-à côté de la ligne de commande, ou `?` tapé dedans.
 
 Les shows sont des fichiers `.folie` (JSON lisible) qui embarquent les fiches
 de fixtures utilisées. Réglages et sauvegarde automatique :
@@ -211,7 +265,42 @@ Réactions par executor, enregistrées dans le show : *Pas sur le beat* (Go tous
 *Fader au niveau* (une bande pilote le fader, entre deux bornes), *Flash sur le beat*.
 « Le tempo suit le beat » cale effets et chenillards sur la musique.
 
-## Tests
+## Développement
+
+### Compiler et lancer
+
+Rust 1.95 minimum (`rustup update`).
+
+```bash
+cargo run -p folie-app                               # interface graphique
+
+cargo run -- ports                                   # lister les ports (FTDI en premier)
+cargo run -- test                                    # sortie virtuelle, canaux 1-4
+cargo run -- info --port /dev/cu.usbserial-XXXX      # interroger l'USB Pro
+cargo run -- test --port /dev/cu.usbserial-XXXX --channels 1-8 --seconds 20
+cargo run -- test --port /dev/cu.usbserial-XXXX --interface open-dmx   # ou dmx4all
+cargo run -- test --interface udmx
+```
+
+### Structure
+
+| Crate | Rôle |
+|---|---|
+| `crates/folie-dmx` | Types DMX (`Universe`), trait `DmxOutput`, interfaces USB (Enttec USB Pro, Open DMX, DMX4ALL, uDMX), Art-Net, sACN |
+| `crates/folie-fixture` | Modèle de fixtures, import OFL, patch, rendu attributs → DMX |
+| `crates/folie-show` | Fichier de show `.folie` : lecture, écriture atomique |
+| `crates/folie-control` | Console : sélection, groupes, presets, ligne de commande |
+| `crates/folie-audio` | Réaction au son : entrée audio, niveaux par bande, beat, tempo |
+| `crates/folie-remote` | Télécommande web (axum, WebSocket, page embarquée) et OSC |
+| `crates/folie-engine` | Moteur temps réel : thread dédié à ~44 Hz, commandes par canal, état publié |
+| `crates/folie-cli` | Binaire `folie` : diagnostic et tests matériels |
+| `crates/folie-app` | Binaire `folie-dmx` : interface graphique (egui) |
+
+Principe clé : **le moteur ne dépend jamais de l'interface**. Il reçoit des commandes
+et publie un instantané de son état ; une interface lente ne peut pas faire
+saccader la sortie DMX.
+
+### Tests
 
 Tests : `cargo test`. Pour enregistrer une image de l'interface pendant le test
 d'interface : `FOLIE_UI_CAPTURE=<dossier> cargo test -p folie-app`. Les captures du manuel
