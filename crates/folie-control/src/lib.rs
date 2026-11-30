@@ -8,6 +8,7 @@
 pub mod color;
 pub mod command;
 pub mod completion;
+pub mod cue_copy;
 pub mod cue_edit;
 pub mod cues;
 pub mod effects;
@@ -595,6 +596,8 @@ impl Console {
             Command::Goto(number) => self.goto(number),
             Command::Trigger(number, trigger) => self.set_cue_trigger(number, trigger),
             Command::Oops => self.oops(),
+            Command::CopyCue { from, to, tracking } => self.copy_cue(from, to, !tracking),
+            Command::MoveCue { from, to, tracking } => self.move_cue(from, to, !tracking),
             Command::Highlight(on) => Ok(self.set_highlight(on.unwrap_or(!self.highlight))),
             Command::Next => Ok(self.step_selection(true)),
             Command::Previous => Ok(self.step_selection(false)),

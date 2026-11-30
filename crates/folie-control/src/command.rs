@@ -18,6 +18,7 @@
 //! Sound 3   Sound 3 Off   Sound 3 Off Fade 2   Sound Off
 //! Cue 3 Follow   Cue 3 Wait 2   Cue 3 Go
 //! GrandMaster At 80   GrandMaster At + 10
+//! Copy Cue 3 At 5   Move Cue 3 At 2.5   Copy Cue 3 At 5 Tracking
 //! Oops   Highlight   Highlight Off   Next   Previous   All
 //! ```
 //!
@@ -75,12 +76,15 @@ pub enum Keyword {
     Highlight,
     Next,
     Previous,
+    Copy,
+    Move,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
 /// « fi », « p » et « b » restent Fixture, Preset et Back malgré Fix, Page et Block ;
 /// « gr » reste Group malgré GrandMaster, qui s'abrège « gm ».
-pub(crate) const ALIASES: [(&str, Keyword); 10] = [
+pub(crate) const ALIASES: [(&str, Keyword); 11] = [
+    ("m", Keyword::Macro),
     ("g", Keyword::Group),
     ("gr", Keyword::Group),
     ("gm", Keyword::GrandMaster),
@@ -93,7 +97,7 @@ pub(crate) const ALIASES: [(&str, Keyword); 10] = [
     ("o", Keyword::Off),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 41] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 43] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -135,6 +139,8 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 41] = [
     ("highlight", Keyword::Highlight),
     ("next", Keyword::Next),
     ("previous", Keyword::Previous),
+    ("copy", Keyword::Copy),
+    ("move", Keyword::Move),
 ];
 
 impl Keyword {
@@ -181,6 +187,8 @@ impl Keyword {
             Self::Highlight => "Highlight",
             Self::Next => "Next",
             Self::Previous => "Previous",
+            Self::Copy => "Copy",
+            Self::Move => "Move",
         }
     }
 
@@ -377,6 +385,11 @@ pub enum Command {
     Previous,
     /// `All` : rend la sélection entière après Next et Previous.
     All,
+    /// `Copy Cue 3 At 5` : la cue 5 prend l'aspect de la 3. `Tracking` : les cues
+    /// suivantes ne sont pas protégées.
+    CopyCue { from: CueNumber, to: CueNumber, tracking: bool },
+    /// `Move Cue 3 At 2.5`.
+    MoveCue { from: CueNumber, to: CueNumber, tracking: bool },
 }
 
 struct Parser {
@@ -741,6 +754,22 @@ impl Parser {
             Some(Token::Keyword(Keyword::All)) => {
                 self.position += 1;
                 Command::All
+            }
+            Some(Token::Keyword(k @ (Keyword::Copy | Keyword::Move))) => {
+                let k = *k;
+                self.position += 1;
+                let usage = || SyntaxError(format!("{} Cue <numéro> At <numéro> attendu", k.name()));
+                if !self.eat(Keyword::Cue) {
+                    return Err(usage());
+                }
+                let from = self.cue_number()?;
+                if !self.eat(Keyword::At) {
+                    return Err(usage());
+                }
+                self.eat(Keyword::Cue);
+                let to = self.cue_number()?;
+                let tracking = self.eat(Keyword::Tracking);
+                if k == Keyword::Copy { Command::CopyCue { from, to, tracking } } else { Command::MoveCue { from, to, tracking } }
             }
             Some(Token::Keyword(Keyword::Oops)) => {
                 self.position += 1;

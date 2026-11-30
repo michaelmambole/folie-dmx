@@ -133,6 +133,30 @@ Oops n'annule pas le jeu : Go, Back, Off, faders d'executors, Blackout, Grand Ma
 tempo, page. Il ne fait pas non plus entrer ni sortir du Blind. Ouvrir un show oublie
 l'historique.
 
+## Copier et déplacer des cues
+
+| Commande | Effet |
+|---|---|
+| `Copy Cue 3 At 5` | crée la cue 5 avec l'aspect de la cue 3 |
+| `Move Cue 3 At 2.5` | la cue 3 devient la cue 2.5 |
+| `Copy Cue 3 At 5 Tracking` | sans protéger les cues qui suivent |
+| `Move Cue 3 At 2.5 Tracking` | idem pour un déplacement |
+
+Une cue ne mémorise que ce qui change. Copy et Move font en sorte que :
+
+- la cue arrivée ait, à sa nouvelle place, exactement l'aspect de la cue d'origine ;
+- les cues qui suivent gardent leur aspect (comme « Cue Only » sur la grandMA2). La
+  première cue après chaque changement reçoit en dur les valeurs qu'elle voyait avant ;
+  la ligne de commande dit combien.
+
+Avec `Tracking`, la nouvelle cue se propage au contraire aux cues suivantes, jusqu'à la
+première qui change la même chose.
+
+Le numéro d'arrivée doit être libre. La cue garde son nom, ses temps, son départ et sa
+commande « Au départ ». Elle perd son temps TC, qui ne vaudrait plus à sa nouvelle place.
+Ses effets la suivent tels qu'ils sont écrits. À la souris : clic droit sur une cue dans la
+fenêtre Cues, « Copier vers » ou « Déplacer vers ». `Oops` annule.
+
 ## Retoucher une cue
 
 Comme sur la grandMA2 : on charge la cue dans le programmer, on la modifie, puis `Update`
@@ -303,10 +327,11 @@ les autres partent en Art-Net.
 | Off | `o` |
 | Executor | `exec` |
 | Effect | `eff` |
+| Macro | `m` |
 
 Les autres mots s'abrègent par leur début, tant qu'un seul mot commence ainsi :
 `stor`, `del`, `lab`, `mac`, `up`. Un début ambigu est refusé avec la liste des possibilités :
-`c` peut être Clear, ClearAll ou Cue.
+`c` peut être Clear, ClearAll, Copy ou Cue.
 
 ## Raccourcis clavier
 
@@ -331,6 +356,6 @@ Sous Windows, Ctrl remplace Cmd et Alt remplace Option.
 
 ## Ce qui manque par rapport à la grandMA2
 
-Pas encore de Copy, Move ni Assign. Une seule valeur par
+Pas encore d'Assign. Une seule valeur par
 commande (`At 50`, pas de `At 0 Thru 100`). Les cues se rangent sur la séquence de
 l'executor sélectionné, sans `Sequence 3` en ligne de commande.

@@ -833,7 +833,42 @@ fn forget_cue_menu(ctx: &egui::Context, number: CueNumber) {
         d.remove::<bool>(egui::Id::unique(("rename-cue-focused", number)));
         d.remove::<String>(egui::Id::unique(("cue-command", number)));
         d.remove::<String>(egui::Id::unique(("cue-timecode", number)));
+        d.remove::<String>(egui::Id::unique(("cue-copy-to", number)));
     });
+}
+
+/// « Copier vers » et « Déplacer vers » : numéro d'arrivée, et la protection des cues
+/// qui suivent (Copy / Move Cue, sans ou avec Tracking).
+fn copy_move_cue(ui: &mut egui::Ui, console: &mut Console, number: CueNumber) -> Action {
+    let mut action = None;
+    let to_id = egui::Id::unique(("cue-copy-to", number));
+    let keep_id = egui::Id::unique("cue-copy-keep");
+    let mut to = ui.data_mut(|d| d.get_temp::<String>(to_id)).unwrap_or_default();
+    let mut keep = ui.data_mut(|d| d.get_temp::<bool>(keep_id)).unwrap_or(true);
+    ui.horizontal(|ui| {
+        let label = ui.label("Vers la cue");
+        let edit = egui::TextEdit::singleline(&mut to).hint_text("5").font(egui::TextStyle::Monospace).desired_width(60.0);
+        ui.add(edit).labelled_by(label.id).on_hover_text("Numéro libre où copier ou déplacer la cue : 5, 2.5…");
+        let target = to.trim().replace(',', ".").parse::<CueNumber>().ok();
+        let copy = ui.add_enabled(target.is_some(), egui::Button::new("Copier"));
+        let moved = ui.add_enabled(target.is_some(), egui::Button::new("Déplacer"));
+        if let Some(target) = target {
+            if copy.on_hover_text(format!("Copy Cue {number} At {target}")).clicked() {
+                action = Some(console.copy_cue(number, target, keep));
+            }
+            if moved.on_hover_text(format!("Move Cue {number} At {target}")).clicked() {
+                action = Some(console.move_cue(number, target, keep));
+            }
+        }
+    });
+    ui.checkbox(&mut keep, "Garder l'aspect des cues qui suivent").on_hover_text(
+        "Coché : les cues suivantes ne changent pas (les valeurs qu'elles voyaient y sont écrites). Décoché : la nouvelle cue se propage (Tracking)",
+    );
+    ui.data_mut(|d| {
+        d.insert_temp(to_id, to);
+        d.insert_temp(keep_id, keep);
+    });
+    action
 }
 
 /// Menu du clic droit d'une cue : renommer, temps par famille.
@@ -882,6 +917,9 @@ fn cue_menu(ui: &mut egui::Ui, console: &mut Console, number: CueNumber, cue: &C
     });
     let executor = console.selected_executor();
     if let Some(a) = load_cue_buttons(ui, console, executor, number) {
+        action = Some(a);
+    }
+    if let Some(a) = copy_move_cue(ui, console, number) {
         action = Some(a);
     }
     // Commande jouée au départ de la cue : OSC vers Reaper, macro, autre executor…

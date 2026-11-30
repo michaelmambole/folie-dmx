@@ -2932,6 +2932,58 @@ mod tests {
         harness
     }
 
+    /// Clic droit sur une cue : « Vers la cue », Copier puis Déplacer ; la cue suivante
+    /// garde son aspect.
+    #[test]
+    fn copy_and_move_from_the_cue_menu() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Cues,
+            placement: Placement::at_size(egui::pos2(1520.0, 40.0), egui::vec2(700.0, 560.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2300.0, 1200.0));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 2);
+        for (cue, line, name) in [(1, "Fixture 1 At 100", "Face"), (2, "Fixture 2 At 100", "Contre")] {
+            command(&mut harness, "ClearAll");
+            command(&mut harness, line);
+            command(&mut harness, &format!(r#"Store Cue {cue} "{name}""#));
+        }
+        command(&mut harness, "ClearAll");
+        let numbers = |h: &Harness<'_, FolieApp>| -> Vec<String> { h.state().console.show.sequences[&1].cues.keys().map(|n| n.to_string()).collect() };
+
+        harness.get_by_label("Contre").click_secondary();
+        harness.run_steps(2);
+        let field = harness.get_by_role_and_label(Role::TextInput, "Vers la cue");
+        field.focus();
+        field.type_text("0.5");
+        harness.run_steps(2);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("cue-copier-vers.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label("Copier").click();
+        settle(&mut harness);
+        assert_eq!(numbers(&harness), ["0.5", "1", "2"]);
+        harness.get_by_label("Cue 2 copiée en 0.5 ; 1 valeur écrite pour garder l'aspect des cues suivantes");
+        // La cue 1 garde son aspect : la fixture 2 y est remise à 0 en dur.
+        let cue1 = &harness.state().console.show.sequences[&1].cues[&folie_show::CueNumber::whole(1)];
+        assert!(cue1.values.contains_key(&FixtureId(2)));
+
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        harness.get_all_by_label("Contre").next().unwrap().click_secondary();
+        harness.run_steps(2);
+        let field = harness.get_by_role_and_label(Role::TextInput, "Vers la cue");
+        field.focus();
+        field.type_text("3");
+        harness.run_steps(2);
+        harness.get_by_label("Déplacer").click();
+        settle(&mut harness);
+        assert_eq!(numbers(&harness), ["1", "2", "3"], "la 0.5 est devenue la 3");
+    }
+
     /// Touche H et bouton HIGHLIGHT : la sélection à fond ; flèche droite : la fixture
     /// suivante seule ; un clic sur le bouton éteint.
     #[test]

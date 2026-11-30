@@ -191,7 +191,7 @@ mod tests {
     fn ambiguous_keywords_share_their_prefix() {
         let console = console();
         let completion = console.complete("c");
-        assert_eq!(labels(&completion), ["Clear", "ClearAll", "Cue"]);
+        assert_eq!(labels(&completion), ["Clear", "ClearAll", "Copy", "Cue"]);
         assert_eq!(completion.common, "C");
         let completion = console.complete("cle");
         assert_eq!(completion.common, "Clear");
