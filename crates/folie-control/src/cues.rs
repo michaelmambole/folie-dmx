@@ -15,7 +15,7 @@ use crate::{CommandError, Console, Outcome, invalid};
 
 /// Valeur d'une cue telle qu'elle sortira : la référence à un preset est
 /// résolue maintenant, si bien que modifier le preset modifie la cue.
-fn resolve(value: CueValue, fixture: FixtureId, parameter: &str, presets: &BTreeMap<(FeatureGroup, u32), Preset>) -> Option<u16> {
+pub(crate) fn resolve(value: CueValue, fixture: FixtureId, parameter: &str, presets: &BTreeMap<(FeatureGroup, u32), Preset>) -> Option<u16> {
     match value {
         CueValue::Value(v) => Some(v),
         CueValue::Preset(family, number) => {

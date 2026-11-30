@@ -573,9 +573,12 @@ impl FolieApp {
     fn output_contents(&mut self, ui: &mut egui::Ui) {
         let count = self.snapshot.output.len().max(1);
         let universe = self.monitor_universe.min(count - 1);
+        let executor = self.console.selected_executor();
+        let view = faders::NextView { executor, current: self.snapshot.executors.get(&executor).and_then(|s| s.cue) };
+        let mut action = None;
         egui::Panel::bottom("faders").resizable(false).show(ui, |ui| {
             ui.add_space(6.0);
-            faders::show(
+            action = faders::show(
                 ui,
                 &mut self.fader_page,
                 universe,
@@ -583,10 +586,12 @@ impl FolieApp {
                 &self.snapshot.output[universe],
                 self.display,
                 self.selected,
-                self.console.engine(),
+                &mut self.console,
+                view,
             );
             ui.add_space(6.0);
         });
+        self.report(action);
         egui::CentralPanel::default().show(ui, |ui| {
             self.output_status(ui);
             ui.add_space(6.0);

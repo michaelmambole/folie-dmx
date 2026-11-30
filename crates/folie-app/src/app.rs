@@ -3649,6 +3649,81 @@ mod tests {
         assert!(harness.query_by_label("Relâcher les canaux forcés (1)").is_none());
     }
 
+    /// Faders DMX : repère bleu de la cue suivante, puis mode « Cue suivante » qui l'édite
+    /// sans toucher la scène.
+    #[test]
+    fn dmx_faders_show_and_edit_the_next_cue() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Output,
+            placement: Placement::at_size(egui::pos2(40.0, 820.0), egui::vec2(1100.0, 720.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2000.0, 1600.0));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 2);
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Fixture 1 At 100");
+        command(&mut harness, r#"Store Cue 1 Fade 0 "Face""#);
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Fixture 2 At 50");
+        command(&mut harness, r#"Store Cue 2 Fade 0 "Contre""#);
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Goto Cue 1");
+        settle(&mut harness);
+        let described = |text: &'static str| By::new().predicate(move |n| n.description().as_deref() == Some(text));
+        let shot = |h: &mut Harness<'_, FolieApp>, name: &str| {
+            if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+                let path = std::path::Path::new(&dir).join(name);
+                h.render().expect("rendu").save(&path).expect("écriture de l'image");
+            }
+        };
+
+        // Repère : la cue 2 tient le Dimmer de la fixture 2 (canal 16) à 50 %.
+        harness.get_by_label("Cue 2 « Contre »");
+        harness.get(described("Canal 16 · cue suivante : 50"));
+        harness.get(described("Canal 2 · cue suivante : 100")); // suivi depuis la cue 1
+        shot(&mut harness, "faders-next-marker.png");
+
+        harness.get_by_label("Cue suivante").click();
+        harness.run_steps(2);
+        harness.get(described("Canal 16 : Dimmer (coarse) de la fixture 2 · enregistrée dans la cue 2 « Contre »"));
+        harness.get(described("Canal 2 : Dimmer (coarse) de la fixture 1 · suivie dans la cue 2 « Contre »"));
+        shot(&mut harness, "faders-next-edit.png");
+
+        // Clic au milieu du canal 2 : le Dimmer suivi est enregistré dans la cue 2, la scène ne bouge pas.
+        let dimmer = |h: &Harness<'_, FolieApp>, fixture: u32| {
+            let cue = &h.state().console.show.sequences[&1].cues[&folie_show::CueNumber::whole(2)];
+            cue.values.get(&FixtureId(fixture)).and_then(|p| p.get("Dimmer")).copied()
+        };
+        harness.get_by_role_and_label(Role::Slider, "Canal 2").click();
+        settle(&mut harness);
+        let Some(folie_show::CueValue::Value(v)) = dimmer(&harness, 1) else { panic!("valeur écrite dans la cue 2") };
+        assert!((120..=135).contains(&(v >> 8)), "vers la moitié : {v}");
+        assert_eq!(output(&harness, 2), 255, "la cue 1 reste sur scène");
+        assert!(harness.state().snapshot.channel_overrides[0][1].is_none(), "rien de forcé");
+        assert!(harness.state().file.dirty);
+
+        // Clic droit : retirer de la cue (de nouveau suivie), relâcher ici.
+        harness.get_by_role_and_label(Role::Slider, "Canal 2").click_secondary();
+        harness.run_steps(2);
+        shot(&mut harness, "faders-next-menu.png");
+        harness.get_by_label("Retirer de la cue").click();
+        harness.run_steps(2);
+        assert_eq!(dimmer(&harness, 1), None, "la cue 2 reprend la valeur suivie");
+        harness.get_by_role_and_label(Role::Slider, "Canal 16").click_secondary();
+        harness.run_steps(2);
+        harness.get_by_label("Relâcher ici").click();
+        harness.run_steps(2);
+        assert_eq!(dimmer(&harness, 2), Some(folie_show::CueValue::Release));
+        harness.get(described("Canal 16 : Dimmer (coarse) de la fixture 2 · relâché dans la cue 2 « Contre »"));
+
+        harness.get(described("Page suivante")).click();
+        harness.run_steps(2);
+        harness.get(described("Canal 30 non patché : rien à écrire dans la cue"));
+        shot(&mut harness, "faders-next-unpatched.png");
+    }
+
     #[test]
     fn one_effect_stops_from_the_cue_menu() {
         let mut workspace = test_workspace();

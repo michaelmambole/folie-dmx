@@ -13,6 +13,7 @@ pub mod cues;
 pub mod effects;
 pub mod gels;
 pub mod macros;
+pub mod next_cue;
 pub mod osc_out;
 pub mod sounds;
 pub mod timecode;
