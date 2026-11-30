@@ -66,6 +66,34 @@ Effets modèles : 1 Sinus dimmer, 2 Chenillard, 3 Vague, 4 Cercle, 5 Arc-en-ciel
 | `Blind` | entre en blind (ou en sort) : on prépare sans toucher la scène |
 | `Blind Off` | sort du blind |
 
+## Highlight : repérer la sélection
+
+| Commande | Effet |
+|---|---|
+| `Highlight` | allume ou éteint le highlight |
+| `Highlight Off` | l'éteint |
+| `Next` | ne garde que la fixture suivante de la sélection |
+| `Previous` | la précédente |
+| `All` | rend la sélection entière |
+
+Le highlight passe les fixtures sélectionnées à fond, ouvertes et en blanc :
+
+- dimmer à 100 % ;
+- shutter sur « Open » ;
+- couleurs, gobos, prisme et iris à leur valeur par défaut (le blanc ouvert) ;
+- la position et le zoom ne bougent pas.
+
+Il passe par-dessus le programmer et les executors, mais rien n'est enregistré : un `Store`
+garde les valeurs du programmer. Le Grand Master et le Blackout restent maîtres.
+
+`Next` et `Previous` parcourent la sélection une fixture à la fois, en boucle ; le
+highlight la suit. On fait le point d'une lyre, `Next`, la suivante. `All` rend la
+sélection d'origine.
+
+Touches hors de la ligne de commande : H pour le highlight, flèche droite pour Next,
+flèche gauche pour Previous. Le bouton HIGHLIGHT de la barre du haut est jaune tant que
+le highlight est allumé.
+
 ## Enregistrer, renommer, supprimer
 
 | Commande | Effet |
@@ -289,6 +317,8 @@ Hors de la ligne de commande :
 | Espace | Go de l'executor sélectionné |
 | S | arme Store : le clic suivant sur un groupe, un preset, une cue ou un executor y enregistre (Échap désarme) |
 | B | Blackout |
+| H | Highlight |
+| flèche droite, flèche gauche | Next, Previous : fixture suivante, précédente de la sélection |
 | R | le programmer lâche la sélection |
 | Maj-R | Release : la sélection est marquée relâchée, pour la prochaine cue |
 | F1 | cette aide |
@@ -301,6 +331,6 @@ Sous Windows, Ctrl remplace Cmd et Alt remplace Option.
 
 ## Ce qui manque par rapport à la grandMA2
 
-Pas encore de Copy, Move, Assign ni Highlight. Une seule valeur par
+Pas encore de Copy, Move ni Assign. Une seule valeur par
 commande (`At 50`, pas de `At 0 Thru 100`). Les cues se rangent sur la séquence de
 l'executor sélectionné, sans `Sequence 3` en ligne de commande.

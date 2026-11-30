@@ -697,6 +697,21 @@ impl FolieApp {
             let result = self.console.execute("Blind");
             self.command_line.report(result);
         }
+        let highlight = self.console.highlight();
+        let button = if highlight {
+            theme::key_button("HIGHLIGHT", theme::SELECTION, theme::SELECTION, Color32::from_rgb(40, 32, 6))
+        } else {
+            theme::key_button("HIGHLIGHT", theme::SELECTION, theme::SELECTION.gamma_multiply(0.12), theme::SELECTION)
+        };
+        let help = if highlight {
+            "Highlight allumé : la sélection à fond, en blanc, rien n'est enregistré. Cliquer pour l'éteindre (H)"
+        } else {
+            "La sélection à fond, ouverte et en blanc, par-dessus tout, sans rien enregistrer (H ; flèches : fixture suivante ou précédente)"
+        };
+        if ui.add(button).on_hover_text(help).clicked() {
+            let outcome = self.console.set_highlight(!highlight);
+            self.command_line.report(Ok(outcome));
+        }
         let blackout = self.snapshot.blackout;
         let button = if blackout {
             theme::key_button("BLACKOUT", theme::DANGER, theme::DANGER, Color32::WHITE)
@@ -841,6 +856,8 @@ impl eframe::App for FolieApp {
         }
         self.rate.update(self.snapshot.frame);
         self.remember_grand_master();
+        // La sélection change aussi à la souris : le highlight la suit.
+        self.console.sync_highlight();
         self.follow_patch_universes();
         // Les macros en cours avancent à chaque image (leurs « Wait » comptent ici).
         for result in self.console.tick_macros(Instant::now()) {
@@ -2913,6 +2930,37 @@ mod tests {
             .build_eframe(move |cc| FolieApp::new(cc, storage));
         harness.run_steps(2);
         harness
+    }
+
+    /// Touche H et bouton HIGHLIGHT : la sélection à fond ; flèche droite : la fixture
+    /// suivante seule ; un clic sur le bouton éteint.
+    #[test]
+    fn highlight_key_and_button() {
+        let mut harness = harness(Storage::disabled());
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 2);
+        command(&mut harness, "Fixture 1 Thru 2 At 10");
+        let blank = egui::pos2(300.0, 900.0);
+        harness.hover_at(blank);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos: blank, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        harness.run_steps(2);
+        harness.key_press(egui::Key::H);
+        settle(&mut harness);
+        assert!(harness.state().console.highlight());
+        assert_eq!((output(&harness, 2), output(&harness, 16)), (255, 255));
+        harness.key_press(egui::Key::ArrowRight);
+        settle(&mut harness);
+        assert_eq!(harness.state().console.selection(), [Target::whole(FixtureId(1))]);
+        assert_eq!((output(&harness, 2), output(&harness, 16)), (255, 25), "la 2 revient à ses 10 %");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("highlight.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label("HIGHLIGHT").click();
+        settle(&mut harness);
+        assert!(!harness.state().console.highlight());
+        assert_eq!(output(&harness, 2), 25);
     }
 
     /// Cmd-Z hors de la ligne de commande : Oops. Un réglage fait dans la fenêtre Cues

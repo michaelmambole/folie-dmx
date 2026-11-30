@@ -259,6 +259,20 @@ impl FolieApp {
             let result = self.console.press(self.console.selected_executor());
             self.command_line.report(result);
         }
+        // H : Highlight ; flèches : Next et Previous dans la sélection.
+        if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H)) {
+            let outcome = self.console.set_highlight(!self.console.highlight());
+            self.command_line.report(Ok(outcome));
+        }
+        for (key, forward) in [(Key::ArrowRight, true), (Key::ArrowLeft, false)] {
+            if !ctx.egui_wants_keyboard_input()
+                && !self.console.selection().is_empty()
+                && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key))
+            {
+                let outcome = self.console.step_selection(forward);
+                self.command_line.report(Ok(outcome));
+            }
+        }
         // Cmd-Z : Oops, hors des champs de texte (qui gardent leur propre annulation).
         if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
             let result = self.console.oops();

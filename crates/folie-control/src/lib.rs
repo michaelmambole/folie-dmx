@@ -12,6 +12,7 @@ pub mod cue_edit;
 pub mod cues;
 pub mod effects;
 pub mod gels;
+pub mod highlight;
 pub mod macros;
 pub mod next_cue;
 pub mod oops;
@@ -218,6 +219,11 @@ pub struct Console {
     osc_socket: Option<std::net::UdpSocket>,
     /// Pile d'Oops.
     history: oops::History,
+    /// Highlight allumé, et ce que le moteur en a reçu.
+    highlight: bool,
+    highlight_sent: HashMap<ParamKey, u16>,
+    /// Parcours de la sélection par Next et Previous.
+    stepping: Option<highlight::Stepping>,
 }
 
 impl Console {
@@ -244,6 +250,9 @@ impl Console {
             sound_requests: Vec::new(),
             osc_socket: None,
             history: oops::History::default(),
+            highlight: false,
+            highlight_sent: HashMap::new(),
+            stepping: None,
         }
     }
 
@@ -537,6 +546,7 @@ impl Console {
         self.checkpoint(None);
         let result = self.run(command);
         self.checkpoint(Some(line.trim()));
+        self.sync_highlight();
         result
     }
 
@@ -585,6 +595,10 @@ impl Console {
             Command::Goto(number) => self.goto(number),
             Command::Trigger(number, trigger) => self.set_cue_trigger(number, trigger),
             Command::Oops => self.oops(),
+            Command::Highlight(on) => Ok(self.set_highlight(on.unwrap_or(!self.highlight))),
+            Command::Next => Ok(self.step_selection(true)),
+            Command::Previous => Ok(self.step_selection(false)),
+            Command::All => Ok(self.select_all_stepped()),
             Command::GrandMaster(value) => Ok(self.set_grand_master(match value {
                 Value::Percent(p) => p / 100.0,
                 Value::Relative(delta) => self.engine.snapshot().grand_master + delta / 100.0,

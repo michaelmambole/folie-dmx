@@ -56,6 +56,9 @@ pub enum Command {
     /// Oublie toutes les valeurs saisies : les fixtures reviennent à leurs valeurs par défaut.
     ClearProgrammer,
     Blackout(bool),
+    /// Highlight : valeurs posées par-dessus tout (programmer compris), jamais enregistrées.
+    /// Vide : plus de highlight.
+    SetHighlight(HashMap<ParamKey, u16>),
     /// Grand Master, de 0 à 1 : multiplie toutes les intensités (programmer compris).
     /// Le Blackout coupe par-dessus.
     SetGrandMaster(f32),
@@ -133,6 +136,8 @@ pub struct Snapshot {
     pub blackout: bool,
     /// Grand Master, de 0 à 1 (1 : les intensités sortent telles quelles).
     pub grand_master: f32,
+    /// Paramètres tenus par le highlight.
+    pub highlight: HashMap<ParamKey, u16>,
     pub patch: Arc<Patch>,
     /// Valeurs saisies sur les fixtures. Ce qui n'y figure pas reste à sa valeur par défaut.
     pub attributes: HashMap<ParamKey, u16>,
@@ -349,6 +354,7 @@ impl Engine {
                     self.state.channel_overrides.iter_mut().for_each(|o| o.fill(None));
                 }
                 Command::Blackout(on) => self.state.blackout = on,
+                Command::SetHighlight(values) => self.state.highlight = values,
                 Command::SetGrandMaster(level) => {
                     self.state.grand_master = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
                 }
@@ -759,6 +765,8 @@ impl Engine {
             programmer_effects.extend(effect.values(phase, size, base));
         }
         values.extend(programmer_effects);
+        // Highlight : par-dessus tout, le Grand Master et le Blackout restant maîtres.
+        values.extend(self.state.highlight.iter().map(|(k, v)| (*k, *v)));
         self.state.running_effects = self.phases.running();
         self.phases.end_frame();
         self.state.executors = self
@@ -1542,6 +1550,15 @@ mod tests {
         assert_eq!((out(2), out(10), out(16)), (0, 0xC8, 0));
         engine.send(Command::SetGrandMaster(2.0));
         assert_eq!(out(16), 0xFF, "borné à 100 %");
+
+        // Highlight : par-dessus le programmer, puis retiré sans rien laisser.
+        engine.send(Command::SetHighlight(HashMap::from([(key(1, 1), 0xFFFF)])));
+        assert_eq!(out(2), 0xFF, "highlight au-dessus du programmer (0xC8)");
+        engine.send(Command::SetGrandMaster(0.5));
+        assert_eq!(out(2), 0x80, "le Grand Master reste maître");
+        engine.send(Command::SetGrandMaster(1.0));
+        engine.send(Command::SetHighlight(HashMap::new()));
+        assert_eq!(out(2), 0xC8, "le programmer revient");
         engine.shutdown();
     }
 }
