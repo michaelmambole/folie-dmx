@@ -85,6 +85,26 @@ une nouvelle. `Fade` ne vaut que pour les cues. Avec un programmer vide, `Store 
 crée une cue vide : elle ne porte qu'une commande « Au départ » (clic droit sur la cue),
 pour lancer un son, une macro, un message OSC au bon moment.
 
+## Annuler : Oops
+
+| Commande | Effet |
+|---|---|
+| `Oops` | annule la dernière opération de programmation |
+
+Cmd Z fait de même hors de la ligne de commande. On remonte ainsi jusqu'à 30 opérations,
+une par une, de la plus récente à la plus ancienne.
+
+Oops annule :
+
+- les Store, Delete, Update, Label, Copy et Move ;
+- les valeurs données au programmer (en blind, le programmer blind) ;
+- les réglages faits à la souris : temps et départ d'une cue, éditions dans Tracking ou
+  les faders, patch. Un glissé compte pour une seule opération.
+
+Oops n'annule pas le jeu : Go, Back, Off, faders d'executors, Blackout, Grand Master,
+tempo, page. Il ne fait pas non plus entrer ni sortir du Blind. Ouvrir un show oublie
+l'historique.
+
 ## Retoucher une cue
 
 Comme sur la grandMA2 : on charge la cue dans le programmer, on la modifie, puis `Update`
@@ -274,12 +294,13 @@ Hors de la ligne de commande :
 | F1 | cette aide |
 | Cmd 1, Cmd 2… | ouvre ou ferme une fenêtre (voir le menu Fenêtres) |
 | Option Cmd 1 à 9 | rappelle une disposition des fenêtres |
+| Cmd Z | Oops : annule la dernière opération de programmation |
 | Cmd S, Cmd O, Cmd N | enregistrer, ouvrir, nouveau show |
 
 Sous Windows, Ctrl remplace Cmd et Alt remplace Option.
 
 ## Ce qui manque par rapport à la grandMA2
 
-Pas encore de Copy, Move, Assign, Oops ni Highlight. Une seule valeur par
+Pas encore de Copy, Move, Assign ni Highlight. Une seule valeur par
 commande (`At 50`, pas de `At 0 Thru 100`). Les cues se rangent sur la séquence de
 l'executor sélectionné, sans `Sequence 3` en ligne de commande.

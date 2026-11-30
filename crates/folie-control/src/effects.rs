@@ -9,7 +9,7 @@ use folie_show::{Effect, EffectRate, Waveform, effects::templates};
 use crate::{CommandError, Console, Outcome, invalid};
 
 /// Identifiants des effets du programmer, à l'écart de ceux des cues.
-const PROGRAMMER_IDS: u64 = 1 << 62;
+pub(crate) const PROGRAMMER_IDS: u64 = 1 << 62;
 
 /// Au-delà, un tap recommence une nouvelle mesure du tempo.
 const TAP_TIMEOUT: Duration = Duration::from_secs(2);

@@ -18,6 +18,7 @@
 //! Sound 3   Sound 3 Off   Sound 3 Off Fade 2   Sound Off
 //! Cue 3 Follow   Cue 3 Wait 2   Cue 3 Go
 //! GrandMaster At 80   GrandMaster At + 10
+//! Oops
 //! ```
 //!
 //! Les mots-clés sont insensibles à la casse et s'abrègent tant qu'il n'y a
@@ -70,6 +71,7 @@ pub enum Keyword {
     Tracking,
     Follow,
     GrandMaster,
+    Oops,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
@@ -88,7 +90,7 @@ pub(crate) const ALIASES: [(&str, Keyword); 10] = [
     ("o", Keyword::Off),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 37] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 38] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -126,6 +128,7 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 37] = [
     ("tracking", Keyword::Tracking),
     ("follow", Keyword::Follow),
     ("grandmaster", Keyword::GrandMaster),
+    ("oops", Keyword::Oops),
 ];
 
 impl Keyword {
@@ -168,6 +171,7 @@ impl Keyword {
             Self::Tracking => "Tracking",
             Self::Follow => "Follow",
             Self::GrandMaster => "GrandMaster",
+            Self::Oops => "Oops",
         }
     }
 
@@ -355,6 +359,8 @@ pub enum Command {
     Trigger(CueNumber, CueTrigger),
     /// `GrandMaster At 80`, `GrandMaster At + 10` : le fader général d'intensité.
     GrandMaster(Value),
+    /// `Oops` : annule la dernière opération de programmation.
+    Oops,
 }
 
 struct Parser {
@@ -703,6 +709,10 @@ impl Parser {
                     return Err(SyntaxError(format!("Cue {number} Follow, Cue {number} Wait <secondes> ou Cue {number} Go attendu")));
                 };
                 Command::Trigger(number, trigger)
+            }
+            Some(Token::Keyword(Keyword::Oops)) => {
+                self.position += 1;
+                Command::Oops
             }
             Some(Token::Keyword(Keyword::GrandMaster)) => {
                 self.position += 1;

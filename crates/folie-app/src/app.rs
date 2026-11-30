@@ -462,6 +462,23 @@ impl FolieApp {
         }
     }
 
+    /// Fin d'un geste (clic relâché, touche) : ce qu'il a changé devient annulable par
+    /// Oops, en une seule étape même pour un long glissé.
+    pub(crate) fn gesture_checkpoint(&mut self, ctx: &egui::Context) {
+        let ended = ctx.input(|i| {
+            i.raw.events.iter().any(|e| {
+                matches!(e, egui::Event::PointerButton { pressed: false, .. } | egui::Event::Key { pressed: true, .. })
+            })
+        });
+        if ended {
+            self.console.checkpoint(None);
+        }
+        // Un Oops a remis un ancien patch : libellés des canaux à refaire.
+        if self.console.take_oops_restored() {
+            self.patch_changed();
+        }
+    }
+
     fn toggle_blackout(&mut self) {
         self.engine().send(Command::Blackout(!self.snapshot.blackout));
     }
@@ -874,6 +891,7 @@ impl eframe::App for FolieApp {
             }
         });
         self.show_windows(&ctx);
+        self.gesture_checkpoint(&ctx);
 
         self.file_modals(&ctx);
         self.layout_dialog(&ctx);
@@ -2895,6 +2913,55 @@ mod tests {
             .build_eframe(move |cc| FolieApp::new(cc, storage));
         harness.run_steps(2);
         harness
+    }
+
+    /// Cmd-Z hors de la ligne de commande : Oops. Un réglage fait dans la fenêtre Cues
+    /// s'annule d'abord, puis le Store ; le Go, lui, reste joué.
+    #[test]
+    fn oops_with_command_z() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Cues,
+            placement: Placement::at_size(egui::pos2(1520.0, 40.0), egui::vec2(640.0, 380.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2300.0, 1200.0));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 1);
+        command(&mut harness, "Fixture 1 At 100");
+        command(&mut harness, "Store Cue 1 Fade 0");
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Go");
+        let described = |text: &'static str| By::new().predicate(move |n| n.description().as_deref() == Some(text));
+        harness.get(described("Fondu de la cue 1")).set_value_accesskit(3.0);
+        settle(&mut harness);
+        let cues = |h: &Harness<'_, FolieApp>| h.state().console.show.sequences.get(&1).map_or(0, |s| s.cues.len());
+        let fade = |h: &Harness<'_, FolieApp>| h.state().console.show.sequences[&1].cues[&folie_show::CueNumber::whole(1)].fade;
+        assert_eq!(fade(&harness), 3.0);
+
+        // Le focus quitte la ligne de commande (clic dans le vide), puis Cmd-Z.
+        let blank = egui::pos2(300.0, 900.0);
+        harness.hover_at(blank);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos: blank, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        harness.run_steps(2);
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        settle(&mut harness);
+        assert_eq!(fade(&harness), 0.0, "fondu remis");
+        let feedback = harness.state().command_line.feedback.clone().unwrap().1;
+        assert!(feedback.starts_with("Oops : dernière modification annulée (encore "), "{feedback}");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("oops.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        settle(&mut harness);
+        assert_eq!(harness.state().console.programmer().len(), 1, "ClearAll annulé : le programmer revient");
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        settle(&mut harness);
+        assert_eq!(cues(&harness), 0, "Store annulé");
+        assert_eq!(harness.state().snapshot.executors.get(&1), None, "plus de séquence à jouer");
     }
 
     /// Fader GM de la barre du haut : il baisse le dimmer, passe en ambre, est gardé dans

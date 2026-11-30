@@ -259,6 +259,13 @@ impl FolieApp {
             let result = self.console.press(self.console.selected_executor());
             self.command_line.report(result);
         }
+        // Cmd-Z : Oops, hors des champs de texte (qui gardent leur propre annulation).
+        if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+            let result = self.console.oops();
+            if self.command_line.report(result) {
+                self.mark_dirty();
+            }
+        }
         // F1 : l'aide des commandes.
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
             self.help.open = !self.help.open;
@@ -467,6 +474,7 @@ impl FolieApp {
                         window.placement = placement;
                     }
                     egui::CentralPanel::default().show(ui, |ui| self.window_contents(ui, kind));
+                    self.gesture_checkpoint(&ctx);
                 });
             }
         }

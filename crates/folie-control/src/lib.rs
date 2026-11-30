@@ -14,6 +14,7 @@ pub mod effects;
 pub mod gels;
 pub mod macros;
 pub mod next_cue;
+pub mod oops;
 pub mod osc_out;
 pub mod sounds;
 pub mod timecode;
@@ -148,8 +149,8 @@ pub fn preset_color(preset: &Preset, patch: &Patch) -> Option<[u8; 3]> {
 }
 
 /// Contenu d'un programmer : valeurs, liens aux presets, relâchés et effets.
-#[derive(Debug, Clone, Default)]
-struct ProgrammerState {
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ProgrammerState {
     values: HashMap<ParamKey, u16>,
     origins: HashMap<ParamKey, (FeatureGroup, u32)>,
     released: HashSet<ParamKey>,
@@ -215,6 +216,8 @@ pub struct Console {
     sound_requests: Vec<sounds::SoundRequest>,
     /// Socket d'envoi OSC, ouverte au premier message.
     osc_socket: Option<std::net::UdpSocket>,
+    /// Pile d'Oops.
+    history: oops::History,
 }
 
 impl Console {
@@ -240,6 +243,7 @@ impl Console {
             times: HashMap::new(),
             sound_requests: Vec::new(),
             osc_socket: None,
+            history: oops::History::default(),
         }
     }
 
@@ -295,6 +299,7 @@ impl Console {
         self.clear_programmer();
         self.engine.send(EngineCommand::SetTempo(self.show.tempo));
         self.patch_changed();
+        self.forget_oops();
     }
 
     /// À appeler après toute modification du patch : retire des groupes, des
@@ -366,6 +371,17 @@ impl Console {
             released: std::mem::take(&mut self.released),
             effects: std::mem::take(&mut self.effects),
             loaded_cue: self.loaded_cue.take(),
+        }
+    }
+
+    /// Copie du programmer en cours.
+    fn programmer_state(&self) -> ProgrammerState {
+        ProgrammerState {
+            values: self.programmer.clone(),
+            origins: self.origins.clone(),
+            released: self.released.clone(),
+            effects: self.effects.clone(),
+            loaded_cue: self.loaded_cue,
         }
     }
 
@@ -511,8 +527,21 @@ impl Console {
         Ok(Outcome::info(format!("{} relâché{s} : Store les enregistre dans la cue", plural(count, "paramètre"))))
     }
 
+    /// Exécute une ligne de commande. Ce qu'elle change dans le show ou le programmer
+    /// devient annulable par Oops ; une modification faite avant, à la souris, aussi.
     pub fn execute(&mut self, line: &str) -> Result<Outcome, CommandError> {
-        match command::parse(line)? {
+        let command = command::parse(line)?;
+        if command == Command::Oops {
+            return self.oops();
+        }
+        self.checkpoint(None);
+        let result = self.run(command);
+        self.checkpoint(Some(line.trim()));
+        result
+    }
+
+    fn run(&mut self, command: Command) -> Result<Outcome, CommandError> {
+        match command {
             Command::Select { selection, attribute, value } => {
                 let mut message = String::new();
                 if let Some(selection) = selection {
@@ -555,6 +584,7 @@ impl Console {
             Command::Off(executor) => self.off(executor.map(|x| self.resolve_executor(x))),
             Command::Goto(number) => self.goto(number),
             Command::Trigger(number, trigger) => self.set_cue_trigger(number, trigger),
+            Command::Oops => self.oops(),
             Command::GrandMaster(value) => Ok(self.set_grand_master(match value {
                 Value::Percent(p) => p / 100.0,
                 Value::Relative(delta) => self.engine.snapshot().grand_master + delta / 100.0,
