@@ -119,7 +119,7 @@ pour lancer un son, une macro, un message OSC au bon moment.
 |---|---|
 | `Oops` | annule la dernière opération de programmation |
 
-Cmd Z (Ctrl Z sous Windows) fait de même hors de la ligne de commande. On remonte ainsi jusqu'à 30 opérations,
+Cmd Z (Ctrl Z sous Windows et Linux) fait de même hors de la ligne de commande. On remonte ainsi jusqu'à 30 opérations,
 une par une, de la plus récente à la plus ancienne.
 
 Oops annule :
@@ -309,7 +309,7 @@ il est retenu pour ce port.
 | Enttec DMX USB Pro et compatibles | essayée sur matériel |
 | Enttec Open DMX USB, Eurolite USB-DMX512 (non PRO), clones FTDI | non testée sur matériel |
 | DMX4ALL (NanoDMX, Mini-USB-DMX, STAGE-PROFI) | non testée sur matériel |
-| uDMX (Anyma) ; sous Windows, pilote WinUSB à installer avec Zadig | non testée sur matériel |
+| uDMX (Anyma) ; sous Windows, pilote WinUSB à installer avec Zadig ; sous Linux, règle udev | non testée sur matériel |
 
 Une interface USB sort un seul univers (réglage « univers » de la fenêtre Sortie DMX) ;
 les autres partent en Art-Net.
@@ -348,22 +348,22 @@ Hors de la ligne de commande :
 | Maj-R | Release : la sélection est marquée relâchée, pour la prochaine cue |
 | F1 | cette aide |
 
-Avec Cmd sur Mac, Ctrl sous Windows :
+Avec Cmd sur Mac, Ctrl sous Windows et Linux :
 
-| Mac | Windows | Effet |
+| Mac | Windows, Linux | Effet |
 |---|---|---|
 | Cmd 1, Cmd 2… | Ctrl 1, Ctrl 2… | ouvre ou ferme une fenêtre (voir le menu Fenêtres) |
 | Option Cmd 1 à 9 | Ctrl Maj 1 à 9 | rappelle une disposition des fenêtres |
 | Cmd Z | Ctrl Z | Oops : annule la dernière opération de programmation |
 | Cmd S, Cmd O, Cmd N | Ctrl S, Ctrl O, Ctrl N | enregistrer, ouvrir, nouveau show |
 
-Ailleurs aussi, Ctrl remplace Cmd et Alt remplace Option sous Windows : Cmd-clic devient
+Ailleurs aussi, Ctrl remplace Cmd et Alt remplace Option sous Windows et Linux : Cmd-clic devient
 Ctrl-clic, Option-clic devient Alt-clic. Les dispositions font exception : Ctrl Alt vaut AltGr
 sur un clavier français, elles passent donc par Ctrl Maj.
 
 ## Copies de secours
 
-À chaque enregistrement (Cmd S, Ctrl S sous Windows), Folie garde une copie datée du show dans son dossier de
+À chaque enregistrement (Cmd S, Ctrl S sous Windows et Linux), Folie garde une copie datée du show dans son dossier de
 données, dans `copies/<nom du show>/`. Il en garde les 10 plus récentes. Fichier >
 Copies de secours les liste par date et heure ; en choisir une la rouvre à la place du
 show. Elle reste à enregistrer : Cmd S remplace alors le show par cette version (et en fait

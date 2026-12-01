@@ -1,0 +1,17 @@
+# Folie-DMX : accès aux interfaces DMX USB pour la personne connectée, sans sudo.
+#
+# À copier dans /etc/udev/rules.d/ (le paquet .deb l'installe dans /lib/udev/rules.d/) :
+#   sudo cp 60-folie-dmx.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+# puis débrancher et rebrancher l'interface.
+#
+# TAG+="uaccess" donne l'accès à la session ouverte devant l'écran (systemd-logind).
+# Sans session graphique (Raspberry Pi lancé sans bureau, accès SSH), ajouter plutôt le
+# compte au groupe dialout : sudo usermod -aG dialout $USER (le GROUP ci-dessous).
+
+# Puces FTDI (vendeur 0403) : Enttec DMX USB Pro et Open DMX, Eurolite, DMX4ALL et copies.
+# Le pilote ftdi_sio du noyau les présente en /dev/ttyUSB*.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", GROUP="dialout", MODE="0660", TAG+="uaccess"
+
+# uDMX (Anyma) et ses copies : identifiants V-USB 16c0:05dc, pilotés par libusb.
+SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", GROUP="dialout", MODE="0660", TAG+="uaccess"

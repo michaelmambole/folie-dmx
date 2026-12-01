@@ -39,7 +39,8 @@ machine utilise donc les sorties de cette machine.
 Ils sont gardés dans le **dossier de données** de Folie :
 
 - Mac : `~/Library/Application Support/Folie-DMX/` ;
-- Windows : `%APPDATA%\Folie-DMX\` (c'est-à-dire `C:\Users\<vous>\AppData\Roaming\Folie-DMX\`).
+- Windows : `%APPDATA%\Folie-DMX\` (c'est-à-dire `C:\Users\<vous>\AppData\Roaming\Folie-DMX\`) ;
+- Linux : `~/.local/share/Folie-DMX/` (ou `$XDG_DATA_HOME/Folie-DMX/` si cette variable est définie).
 
 On y trouve aussi votre bibliothèque de fiches (`library/`), la sauvegarde automatique
 et les copies de secours.

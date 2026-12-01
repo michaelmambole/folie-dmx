@@ -7,13 +7,36 @@ pub enum OutputError {
     #[error("erreur d'entrée/sortie : {0}")]
     Io(#[from] std::io::Error),
     #[error("erreur du port série : {0}")]
-    Serial(#[from] serialport::Error),
+    Serial(serialport::Error),
+    /// Le système refuse d'ouvrir l'interface (droits, ou port déjà pris sous Windows).
+    #[error("accès refusé à l'interface ({0}). {ACCESS_HINT}")]
+    Access(String),
     #[error("erreur USB : {0}")]
     Usb(String),
     #[error("réponse inattendue de l'interface : {0}")]
     Protocol(String),
     #[error("interface débranchée")]
     Disconnected,
+}
+
+/// Que faire quand l'accès à une interface est refusé, selon le système.
+pub const ACCESS_HINT: &str = if cfg!(target_os = "linux") {
+    "Sous Linux, votre compte doit avoir le droit d'utiliser les interfaces USB : \
+     ajoutez-le au groupe dialout (sudo usermod -aG dialout $USER, puis fermez la session) \
+     ou installez la règle udev de Folie-DMX (voir le manuel, chapitre Installation)."
+} else if cfg!(windows) {
+    "Une autre application utilise peut-être déjà ce port : fermez-la, puis réessayez."
+} else {
+    "Une autre application utilise peut-être déjà cette interface : fermez-la, puis réessayez."
+};
+
+impl From<serialport::Error> for OutputError {
+    fn from(err: serialport::Error) -> Self {
+        match err.kind() {
+            serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied) => OutputError::Access(err.description),
+            _ => OutputError::Serial(err),
+        }
+    }
 }
 
 /// Une destination physique ou réseau pour un univers DMX.
@@ -75,6 +98,20 @@ impl DmxOutput for NullOutput {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn refused_port_explains_what_to_do() {
+        let err: OutputError =
+            serialport::Error::new(serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied), "Permission denied").into();
+        assert!(matches!(err, OutputError::Access(_)));
+        let message = err.to_string();
+        assert!(message.starts_with("accès refusé à l'interface (Permission denied)."), "{message}");
+        if cfg!(target_os = "linux") {
+            assert!(message.contains("dialout") && message.contains("udev"), "{message}");
+        }
+        let other: OutputError = serialport::Error::new(serialport::ErrorKind::NoDevice, "absent").into();
+        assert!(matches!(other, OutputError::Serial(_)));
+    }
 
     #[test]
     fn retries_once_per_second() {

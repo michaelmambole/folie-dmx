@@ -5,6 +5,23 @@ use eframe::egui::{self, RichText};
 use super::FolieApp;
 use crate::theme;
 
+/// Ouvre un dossier dans le gestionnaire de fichiers du système.
+const REVEAL_COMMAND: &str = if cfg!(target_os = "macos") {
+    "open"
+} else if cfg!(windows) {
+    "explorer"
+} else {
+    "xdg-open"
+};
+
+const REVEAL_HINT: &str = if cfg!(target_os = "macos") {
+    "Ouvrir le dossier dans le Finder"
+} else if cfg!(windows) {
+    "Ouvrir le dossier dans l'Explorateur"
+} else {
+    "Ouvrir le dossier dans le gestionnaire de fichiers"
+};
+
 /// Briques libres sur lesquelles repose Folie-DMX : (nom, rôle, licence).
 const CREDITS: [(&str, &str, &str); 16] = [
     ("egui, eframe", "interface", "MIT ou Apache-2.0"),
@@ -69,8 +86,10 @@ impl FolieApp {
                 ui.horizontal(|ui| {
                     let path = dir.display().to_string();
                     ui.add(egui::Label::new(RichText::new(&path).monospace().size(11.5)).truncate().selectable(true));
-                    if cfg!(target_os = "macos") && ui.button("Afficher").on_hover_text("Ouvrir le dossier dans le Finder").clicked() {
-                        let _ = std::process::Command::new("open").arg(dir).spawn();
+                    if ui.button("Afficher").on_hover_text(REVEAL_HINT).clicked()
+                        && let Err(err) = std::process::Command::new(REVEAL_COMMAND).arg(dir).spawn()
+                    {
+                        log::warn!("{REVEAL_COMMAND} {} : {err}", dir.display());
                     }
                 });
             }

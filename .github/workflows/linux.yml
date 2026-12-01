@@ -1,0 +1,106 @@
+# Compile Folie-DMX pour Linux (PC x86_64 et ARM64 : Raspberry Pi 4 et 5 avec un système
+# 64 bits) à chaque push : AppImage et .deb se téléchargent depuis l'onglet Actions
+# (section « Artifacts »). À la publication d'une release, ils y sont ajoutés.
+#
+# Ubuntu 22.04 plutôt que la dernière : un programme compilé avec une glibc donnée ne
+# démarre pas sur un système plus ancien. 22.04 (glibc 2.35) couvre Debian 12 et
+# Raspberry Pi OS Bookworm (2.36), Ubuntu 22.04 et suivantes, Fedora 36 et suivantes.
+name: Linux
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    name: Linux ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Compilation : ALSA (son et MIDI), xcb (liste des écrans), dpkg-dev (.deb).
+      # Pas de libudev-dev : les ports série sont listés par /sys et libusb s'en passe.
+      # Essai de démarrage : Xvfb, Mesa en rendu logiciel (Vulkan lavapipe, OpenGL llvmpipe),
+      # et les bibliothèques X que winit charge à l'exécution.
+      - name: Paquets système
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libxcb1-dev libxcb-randr0-dev dpkg-dev \
+            xvfb x11-utils imagemagick \
+            mesa-vulkan-drivers libvulkan1 libegl1 libgl1-mesa-dri \
+            libx11-xcb1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # Les tests d'interface (egui_kittest) ne dessinent rien sauf quand on demande des
+      # captures (FOLIE_UI_CAPTURE, FOLIE_MANUAL_CAPTURES) : ils passent sans écran.
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      - name: AppImage et .deb
+        run: OUT_DIR=out scripts/package-linux.sh
+
+      - name: Bibliothèques liées
+        run: ldd target/release/folie-dmx
+
+      - name: Démarrage de l'AppImage (sans écran)
+        run: |
+          xvfb-run -a -s "-screen 0 1440x900x24" \
+            scripts/smoke-linux.sh demarrage-appimage-${{ matrix.arch }}.png \
+            out/*.AppImage --appimage-extract-and-run
+
+      - name: Installation du .deb et démarrage
+        run: |
+          sudo apt-get install -y ./out/*.deb
+          test -f /lib/udev/rules.d/60-folie-dmx.rules
+          test -d /usr/share/folie-dmx/library
+          folie --help >/dev/null
+          xvfb-run -a -s "-screen 0 1440x900x24" \
+            scripts/smoke-linux.sh demarrage-deb-${{ matrix.arch }}.png folie-dmx
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Folie-DMX-linux-${{ matrix.arch }}
+          path: out/*
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-demarrage-${{ matrix.arch }}
+          path: demarrage-*.png
+          if-no-files-found: ignore
+
+  # À la publication d'une release (créée depuis le Mac avec le DMG et le zip Windows).
+  release:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Folie-DMX-linux-*
+          path: out
+          merge-multiple: true
+      - name: Ajout à la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" out/* --clobber --repo "${{ github.repository }}"

@@ -3,7 +3,7 @@
 ## Ce qu'est Folie-DMX
 
 Folie-DMX est une console lumière logicielle, libre et gratuite (licence GPL-3.0). Elle
-tourne sur Mac et sur Windows, et pilote des projecteurs par le protocole **DMX** : une
+tourne sur Mac, sur Windows et sous Linux (dont le Raspberry Pi), et pilote des projecteurs par le protocole **DMX** : une
 interface USB, ou le réseau (Art-Net, sACN).
 
 Son fonctionnement et sa ligne de commande s'inspirent de la grandMA2, la console de
@@ -74,6 +74,62 @@ alors sur **Exécuter quand même**.
 Pour une Enttec DMX USB Pro, le pilote FTDI doit présenter un port COM (option « VCP »).
 Pour un uDMX, voir le chapitre suivant.
 
+### Sous Linux et sur Raspberry Pi
+
+> **Non testé sur une vraie machine Linux.** Les versions Linux sont compilées et
+> démarrées automatiquement à chaque modification (sans écran, sur Ubuntu 22.04, PC et
+> ARM64), mais personne ne les a encore essayées devant un écran, ni avec une interface
+> USB branchée. Vos retours sont bienvenus.
+
+Folie-DMX fonctionne sur les PC 64 bits (`x86_64`) et sur l'ARM 64 bits (`aarch64`) :
+**Raspberry Pi 4 ou 5** avec un système 64 bits, par exemple Raspberry Pi OS Bookworm,
+pour en faire une petite console autonome. Il faut un système de 2022 ou plus récent
+(glibc 2.35) : Ubuntu 22.04, Debian 12, Fedora 36, Raspberry Pi OS Bookworm et suivants.
+L'affichage passe par Vulkan ou OpenGL : sur un Raspberry Pi, celui de Mesa, installé
+d'office.
+
+Deux formats, au choix :
+
+- **AppImage** (`Folie-DMX-…-Linux-x86_64.AppImage`, ou `…-aarch64.AppImage` pour le
+  Raspberry Pi) : un seul fichier, pour toutes les distributions. Rendez-le exécutable
+  (clic droit → Propriétés → Permissions, ou `chmod +x Folie-DMX-*.AppImage`), puis
+  lancez-le. S'il ne démarre pas, il manque souvent FUSE : installez le paquet `fuse3`
+  (ou `libfuse2` sur un système plus ancien), ou lancez-le avec l'option
+  `--appimage-extract-and-run`.
+- **Paquet .deb** (Debian, Ubuntu, Raspberry Pi OS) : `sudo apt install
+  ./Folie-DMX-…-Linux-aarch64.deb`. Folie-DMX apparaît dans le menu des applications, et
+  la règle d'accès aux interfaces USB (ci-dessous) est installée avec.
+
+#### Accès aux interfaces USB
+
+Sous Linux, une interface USB appartient d'abord à l'administrateur : sans réglage, Folie
+affiche « accès refusé à l'interface » en l'ouvrant. Deux façons de lui en donner le droit :
+
+1. **Le groupe `dialout`** (interfaces FTDI : Enttec, Open DMX, DMX4ALL). Dans un
+   terminal :
+
+   ```text
+   sudo usermod -aG dialout $USER
+   ```
+
+   puis fermez la session et rouvrez-la (ou redémarrez). Sur Raspberry Pi OS, le premier
+   compte est déjà dans ce groupe.
+2. **La règle udev de Folie-DMX** (interfaces FTDI et uDMX). Le paquet .deb l'installe.
+   Avec l'AppImage, elle se trouve dans le dépôt, `packaging/linux/60-folie-dmx.rules` :
+
+   ```text
+   sudo cp 60-folie-dmx.rules /etc/udev/rules.d/
+   sudo udevadm control --reload-rules && sudo udevadm trigger
+   ```
+
+   puis débranchez et rebranchez l'interface. Elle donne l'accès à la personne connectée
+   devant l'écran, et au groupe `dialout`.
+
+Le **uDMX** a besoin de la règle udev : le groupe `dialout` ne suffit pas.
+
+Les interfaces FTDI apparaissent sous la forme `/dev/ttyUSB0`, `/dev/ttyUSB1`… Le son et
+le MIDI passent par ALSA (et PipeWire ou PulseAudio, qui le reprennent).
+
 ## Premier lancement
 
 Au premier lancement, la fenêtre principale propose de patcher vos projecteurs, d'ouvrir
@@ -127,8 +183,8 @@ Comme dans une station audio, chaque outil a sa propre fenêtre, qu'on place où
 sur un ou plusieurs écrans. Elles s'ouvrent et se ferment depuis le menu **Fenêtres**, ou
 au clavier.
 
-> **Raccourcis Mac et Windows.** Ce manuel donne les raccourcis des deux systèmes, Mac
-> d'abord : « Cmd 1 / Ctrl 1 ». Sous Windows, Ctrl remplace Cmd et Alt remplace Option
+> **Raccourcis Mac, Windows et Linux.** Ce manuel donne les raccourcis Mac d'abord :
+> « Cmd 1 / Ctrl 1 ». Sous Windows et Linux, Ctrl remplace Cmd et Alt remplace Option
 > (Cmd-clic devient Ctrl-clic, Option-clic devient Alt-clic), sauf pour les dispositions
 > de fenêtres, qui passent par Ctrl Maj (Ctrl Alt vaut AltGr sur un clavier français).
 > Les bulles d'aide de Folie affichent les touches du système utilisé.
@@ -157,7 +213,7 @@ fenêtre principale : utile si une fenêtre est restée sur un écran débranch�
 
 **Dispositions.** **Fenêtres → Enregistrer la disposition…** garde les fenêtres ouvertes,
 leurs positions et leurs tailles dans une case de 1 à 9. On la rappelle par le menu ou par
-**Option Cmd 1** à **Option Cmd 9** sur Mac, **Ctrl Maj 1** à **Ctrl Maj 9** sous Windows : une disposition pour le patch,
+**Option Cmd 1** à **Option Cmd 9** sur Mac, **Ctrl Maj 1** à **Ctrl Maj 9** sous Windows et Linux : une disposition pour le patch,
 une pour la programmation, une pour le spectacle. Les dispositions appartiennent à
 l'ordinateur, pas au show.
 
@@ -166,7 +222,7 @@ l'ordinateur, pas au show.
 Cet exemple allume quatre projecteurs, enregistre deux cues et les joue. Il suppose un
 projecteur traditionnel sur gradateur ; adaptez le type à votre matériel.
 
-1. **Patcher.** Ouvrez le Patch (Cmd 1 sur Mac, Ctrl 1 sous Windows). Dans *Ajouter des fixtures*, choisissez le
+1. **Patcher.** Ouvrez le Patch (Cmd 1 sur Mac, Ctrl 1 sous Windows et Linux). Dans *Ajouter des fixtures*, choisissez le
    **Type** et le **Mode** du projecteur, la **Quantité** (4), le premier **numéro** de
    fixture (1) et l'**adresse** DMX (laissez *auto* pour la première adresse libre), puis
    **Patcher**. Les quatre fixtures sont créées et sélectionnées.
@@ -180,6 +236,6 @@ projecteur traditionnel sur gradateur ; adaptez le type à votre matériel.
    tient plus rien, les projecteurs s'éteignent.
 6. **Jouer.** Appuyez sur la **barre d'espace** (ou **GO**) : la cue 1 entre. Encore une
    fois : la cue 2 monte en 5 secondes. **Back** revient en arrière.
-7. **Enregistrer le show.** Cmd S (Ctrl S sous Windows). Le show est un fichier `.folie`.
+7. **Enregistrer le show.** Cmd S (Ctrl S sous Windows et Linux). Le show est un fichier `.folie`.
 
 Les chapitres suivants détaillent chaque étape.

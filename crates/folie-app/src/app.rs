@@ -192,7 +192,8 @@ fn load_library(storage: &Storage) -> (Library, Vec<LoadError>) {
 
 /// Dossier de la bibliothèque : `FOLIE_LIBRARY`, sinon celui de la version distribuée
 /// (`library/` à côté de l'exécutable sous Windows, `Contents/Resources/library` dans l'app
-/// macOS), sinon `library/` du dépôt.
+/// macOS, `share/folie-dmx/library` à côté de `bin/` sous Linux : AppImage et paquet .deb),
+/// sinon `library/` du dépôt.
 fn library_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("FOLIE_LIBRARY") {
         return PathBuf::from(dir);
@@ -200,7 +201,7 @@ fn library_dir() -> PathBuf {
     let beside_exe = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
     beside_exe
         .into_iter()
-        .flat_map(|dir| [dir.join("library"), dir.join("../Resources/library")])
+        .flat_map(|dir| [dir.join("library"), dir.join("../Resources/library"), dir.join("../share/folie-dmx/library")])
         .find(|dir| dir.is_dir())
         .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../library")))
 }
@@ -2913,8 +2914,8 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(harness.state().windows.workspace.is_open(WindowKind::Output), was_open);
 
-        // … et ⌥⌘1 les rouvre avec le reste de la disposition.
-        harness.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::ALT, egui::Key::Num1);
+        // … et ⌥⌘1 (Ctrl Maj 1 hors Mac) les rouvre avec le reste de la disposition.
+        harness.key_press_modifiers(windows::LAYOUT_MODIFIERS, egui::Key::Num1);
         harness.run_steps(2);
         assert!(harness.state().windows.workspace.is_open(WindowKind::Groups));
         harness.get_by_label("Disposition 1 « Programmation » rappelée");

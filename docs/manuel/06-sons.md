@@ -33,7 +33,7 @@ cues et des macros, et les séquences qui suivent ce son, sont mis à jour.
 
 - **Nom**.
 - **Forme d'onde** : les points d'**entrée** et de **sortie** se placent à la souris. Le
-  zoom se fait avec Cmd + molette (Ctrl + molette sous Windows) ou en pinçant le pavé tactile, autour de la souris ; ou
+  zoom se fait avec Cmd + molette (Ctrl + molette sous Windows et Linux) ou en pinçant le pavé tactile, autour de la souris ; ou
   avec les boutons **Zoom avant**, **Zoom arrière**, **Tout** et **Entrée-sortie**.
 - **Volume**, en dB ; Option-clic / Alt-clic ou double-clic : retour à 0 dB.
 - **En boucle**.
@@ -114,7 +114,8 @@ reçu s'affiche aussi sur la télécommande.
 
 Pour recevoir le MTC, activez le MIDI et choisissez l'entrée (chapitre suivant). Sur un
 même ordinateur, un séquenceur envoie son timecode par un port MIDI virtuel : le
-gestionnaire **IAC** sur Mac (Configuration audio et MIDI), **loopMIDI** sous Windows.
+gestionnaire **IAC** sur Mac (Configuration audio et MIDI), **loopMIDI** sous Windows ; sous Linux, les ports ALSA des applications se relient
+directement (`aconnect`, ou l'onglet MIDI d'un gestionnaire comme qpwgraph).
 
 ## Réaction au son
 

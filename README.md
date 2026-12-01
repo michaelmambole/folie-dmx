@@ -5,16 +5,17 @@
 <h1 align="center">Folie-DMX</h1>
 
 <p align="center">
-  <b>Console lumière libre pour le spectacle, sur Mac et Windows.</b><br>
+  <b>Console lumière libre pour le spectacle, sur Mac, Windows et Linux.</b><br>
   Programmer, cues et executors à la manière des grandes consoles, sons intégrés,<br>
   Art-Net, sACN, interfaces USB-DMX, MIDI, OSC et télécommande sur téléphone.
 </p>
 
 <p align="center">
   <a href="https://github.com/michaelmambole/folie-dmx/releases"><img alt="Version" src="https://img.shields.io/github/v/release/michaelmambole/folie-dmx?include_prereleases&label=version&color=f0a030"></a>
-  <img alt="macOS 10.13+ et Windows 10+" src="https://img.shields.io/badge/macOS%2010.13%2B%20%C2%B7%20Windows%2010%2B-333">
+  <img alt="macOS 10.13+, Windows 10+, Linux x86_64 et ARM64" src="https://img.shields.io/badge/macOS%2010.13%2B%20%C2%B7%20Windows%2010%2B%20%C2%B7%20Linux%20x86__64%20%2F%20ARM64-333">
   <a href="LICENSE"><img alt="Licence GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-3a7"></a>
   <a href="https://github.com/michaelmambole/folie-dmx/actions"><img alt="Compilation" src="https://img.shields.io/github/actions/workflow/status/michaelmambole/folie-dmx/windows.yml?branch=master&label=Windows"></a>
+  <a href="https://github.com/michaelmambole/folie-dmx/actions/workflows/linux.yml"><img alt="Compilation Linux" src="https://img.shields.io/github/actions/workflow/status/michaelmambole/folie-dmx/linux.yml?branch=master&label=Linux"></a>
 </p>
 
 <p align="center">
@@ -36,10 +37,20 @@ Chaque [release](https://github.com/michaelmambole/folie-dmx/releases) contient 
 |---|---|
 | `Folie-DMX-…-macOS-universal.dmg` | Mac Intel et Apple Silicon, macOS 10.13 et plus. Signé et notarisé par Apple. |
 | `Folie-DMX-…-Windows-x64.zip` | Windows 10 et 11, 64 bits. Exécutable signé. |
+| `Folie-DMX-…-Linux-x86_64.AppImage` | PC sous Linux, 64 bits (Ubuntu 22.04, Debian 12, Fedora 36 et suivants). ⚠️ Non testé sur une vraie machine Linux. |
+| `Folie-DMX-…-Linux-aarch64.AppImage` | Raspberry Pi 4 et 5 en système 64 bits (Raspberry Pi OS Bookworm et suivants), autres ARM64. ⚠️ Non testé sur une vraie machine. |
+| `Folie-DMX-…-Linux-….deb` | Les mêmes, en paquet Debian, Ubuntu, Raspberry Pi OS : menu des applications et règle d'accès aux interfaces USB compris. |
 | `Folie-DMX-…-manuel.pdf` | Le manuel utilisateur illustré, en français. |
 
 Sous Windows, SmartScreen peut encore afficher un avertissement le temps que le certificat
 gagne en réputation : « Informations complémentaires », puis « Exécuter quand même ».
+
+Sous Linux, l'AppImage se rend exécutable (`chmod +x`) puis se lance. Pour les interfaces
+USB, le compte doit être dans le groupe `dialout` ou la règle udev
+[packaging/linux/60-folie-dmx.rules](packaging/linux/60-folie-dmx.rules) être installée
+(le .deb s'en charge) : voir le [manuel](docs/manuel/01-prise-en-main.md#sous-linux-et-sur-raspberry-pi).
+Les versions Linux sont compilées et démarrées sans écran par la CI à chaque modification ;
+on peut aussi les télécharger depuis l'onglet [Actions](https://github.com/michaelmambole/folie-dmx/actions/workflows/linux.yml).
 
 Le projet est en **pré-version** : utilisable, mais à essayer en répétition avant de lui
 confier un spectacle.
@@ -79,8 +90,8 @@ enchaînements, marqueurs qui lancent des cues, pré-écoute au casque.
 </td>
 <td valign="top">
 <img src="docs/manuel/captures/patch.png" alt="Patch">
-<b>Patch et fiches.</b> Bibliothèque Open Fixture Library, recherche en ligne, import GDTF,
-éditeur de fiches.
+<b>Patch et fiches.</b> Toute la bibliothèque Open Fixture Library livrée, fiches génériques,
+recherche par constructeur, modèle ou canaux, import GDTF et QLC+, éditeur de fiches.
 </td>
 </tr>
 </table>
@@ -116,14 +127,15 @@ défaut), sinon un uDMX s'il y en a un.
 | **Enttec DMX USB Pro** et compatibles | ✅ essayée sur matériel | 250 000 bauds, ~25 trames/s |
 | **Enttec Open DMX USB**, Eurolite USB-DMX512 (non PRO), clones FTDI simples | ⚠️ non testée sur matériel | l'ordinateur produit le DMX (break, MAB, 513 octets à 250 000 bauds 8N2, 40 trames/s) dans un thread ; break et MAB durent ~1 ms à cause de la latence USB |
 | **DMX4ALL** (NanoDMX, Mini-USB-DMX, USB-DMX STAGE-PROFI MK2/MK3) | ⚠️ non testée sur matériel | protocole de la [page officielle](https://www.dmx4all.de/third-party-developers/) : 38 400 bauds, blocs `0xFF` ; seuls les canaux qui changent partent ; les anciens modèles à 19 200 bauds ne sont pas gérés |
-| **uDMX** (Anyma) et copies | ⚠️ non testée sur matériel | libusb intégrée (rien à installer sur Mac) ; **Windows : associer le pilote WinUSB avec [Zadig](https://zadig.akeo.ie)** |
+| **uDMX** (Anyma) et copies | ⚠️ non testée sur matériel | libusb intégrée (rien à installer sur Mac) ; **Windows : associer le pilote WinUSB avec [Zadig](https://zadig.akeo.ie)** ; Linux : règle udev |
 | Art-Net, sACN | ✅ | réseau, en plus de l'interface USB |
 
 Détails et limites de chaque pilote en tête de son fichier dans `crates/folie-dmx/src/`.
 
 Les shows sont des fichiers `.folie` (JSON lisible) qui embarquent les fiches
 de fixtures utilisées. Réglages et sauvegarde automatique :
-`~/Library/Application Support/Folie-DMX/`.
+`~/Library/Application Support/Folie-DMX/` sur Mac, `%APPDATA%\Folie-DMX\` sous Windows,
+`~/.local/share/Folie-DMX/` sous Linux.
 
 La bibliothèque de fixtures est dans [library/](library/README.md) (format OFL).
 Un autre dossier peut être utilisé avec la variable `FOLIE_LIBRARY`.
@@ -183,13 +195,20 @@ un autre port (8001 par exemple), sinon l'un des deux ne démarre pas.
 
 ## Bibliothèque de fiches
 
-Les fiches livrées sont dans `library/` (format Open Fixture Library). Les vôtres vont
-dans la bibliothèque personnelle, à côté des réglages (`library/` du dossier
-Folie-DMX). Dans le Patch : **Rechercher en ligne…** trouve un appareil dans
-[Open Fixture Library](https://open-fixture-library.org) et importe sa fiche ;
-**Importer un fichier…** range une fiche OFL (`.json`) ou GDTF (`.gdtf`, convertie en
-OFL : modes, canaux fins, plages, roues, cellules répétées). Une fiche
-personnelle de même nom qu'une fiche livrée la remplace : c'est ainsi qu'on la corrige.
+Folie est livré avec **toute la bibliothèque [Open Fixture Library](https://open-fixture-library.org)**
+(651 appareils, `library/ofl.zip`) et des **fiches génériques** (gradateurs 8 et 16 bits,
+LED RGB, RGBW, RGBA, RGBWA+UV avec ou sans dimmer et strobe, CMY, lyres spot et wash),
+rangées sous le constructeur « Générique », en tête de liste. Dans le Patch, la liste
+**Type** se filtre en tapant un constructeur, un modèle ou un nombre de canaux
+(« martin 14 », « rgbw », « 12ch »). **Mettre à jour la bibliothèque** télécharge la
+dernière version d'OFL dans la bibliothèque personnelle, sans toucher à vos fiches.
+
+Les vôtres vont dans la bibliothèque personnelle, à côté des réglages (`library/` du
+dossier Folie-DMX). **Rechercher en ligne…** trouve un appareil dans OFL et importe sa
+fiche ; **Importer un fichier…** range une fiche OFL (`.json`), GDTF (`.gdtf`) ou QLC+
+(`.qxf`), convertie en OFL au passage. Une fiche personnelle de même nom qu'une fiche
+livrée la remplace : c'est ainsi qu'on la corrige. Détails dans
+[library/README.md](library/README.md).
 
 **Patch → Modifier la fiche… / Nouvelle fiche…** ouvrent l'éditeur de fiches (aussi dans
 le menu Fenêtres) : canaux (nom, 8/16 bits, valeur par défaut, plages typées : couleur
@@ -228,8 +247,8 @@ le champ « Au départ » d'une cue. À l'enregistrement, ils sont copiés à c�
 son** (fenêtre Cues, « Suit ») : ses cues qui ont un temps TC partent quand la lecture
 passe ce temps (« Maintenant », pendant l'écoute, cale une cue à l'oreille).
 
-La forme d'onde se zoome (Cmd + molette, Ctrl sous Windows, ou pincer, autour de la souris ; boutons Zoom,
-« Tout », « Entrée-sortie »). Le volume revient à 0 dB par Option-clic (Alt-clic sous Windows) ou double-clic.
+La forme d'onde se zoome (Cmd + molette, Ctrl sous Windows et Linux, ou pincer, autour de la souris ; boutons Zoom,
+« Tout », « Entrée-sortie »). Le volume revient à 0 dB par Option-clic (Alt-clic sous Windows et Linux) ou double-clic.
 Glisser un son dans la liste le renumérote : les `Sound 3` des cues et des macros et
 les séquences qui le suivent sont mis à jour. Comme sur un sampleur, un **groupe**
 d'exclusion fait qu'un son qui part coupe net ceux de son groupe.
@@ -282,6 +301,16 @@ cargo run -- test --port /dev/cu.usbserial-XXXX --interface open-dmx   # ou dmx4
 cargo run -- test --interface udmx
 ```
 
+Sous Linux (Debian, Ubuntu), il faut d'abord les en-têtes d'ALSA et de xcb :
+
+```bash
+sudo apt install build-essential pkg-config libasound2-dev libxcb1-dev libxcb-randr0-dev
+```
+
+Les ports s'appellent alors `/dev/ttyUSB0`… ; `scripts/package-linux.sh` produit l'AppImage
+et le .deb de l'architecture de la machine (c'est ce que fait la CI,
+[.github/workflows/linux.yml](.github/workflows/linux.yml)).
+
 ### Structure
 
 | Crate | Rôle |
@@ -306,10 +335,14 @@ Tests : `cargo test`. Pour enregistrer une image de l'interface pendant le test
 d'interface : `FOLIE_UI_CAPTURE=<dossier> cargo test -p folie-app`. Les captures du manuel
 viennent d'un test à part, lancé par `scripts/manuel.sh`.
 
+Sous Linux, les tests passent sans écran : les tests d'interface (egui_kittest) ne
+dessinent que si on leur demande des captures. La CI essaie en plus de démarrer l'AppImage
+et le .deb dans un écran virtuel (Xvfb, rendu logiciel de Mesa) : `scripts/smoke-linux.sh`.
+
 Voir [ROADMAP.md](ROADMAP.md) pour la suite.
 
 ## Licence
 
 Folie-DMX est un logiciel libre, sous licence [GNU GPL v3](LICENSE) ou ultérieure.
 Les polices embarquées (Inter, JetBrains Mono) sont sous licence SIL OFL ; les fiches de
-projecteurs de `library/` viennent en partie d'Open Fixture Library (MIT, voir `library/README.md`).
+projecteurs de `library/` viennent en grande partie d'Open Fixture Library (MIT, voir `library/README.md`).

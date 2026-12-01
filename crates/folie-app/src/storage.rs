@@ -257,7 +257,8 @@ pub struct Storage {
 }
 
 impl Storage {
-    /// `~/Library/Application Support/Folie-DMX` sur macOS.
+    /// `~/Library/Application Support/Folie-DMX` sur macOS, `%APPDATA%\Folie-DMX` sous
+    /// Windows, `$XDG_DATA_HOME/Folie-DMX` (par défaut `~/.local/share/Folie-DMX`) sous Linux.
     pub fn for_user() -> Self {
         Self { dir: dirs::data_dir().map(|d| d.join("Folie-DMX")) }
     }

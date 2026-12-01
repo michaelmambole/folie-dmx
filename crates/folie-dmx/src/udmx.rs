@@ -23,6 +23,8 @@
 //! - Windows : le uDMX n'a pas de pilote standard ; il faut lui associer le pilote WinUSB avec
 //!   Zadig (zadig.akeo.ie). L'ancien pilote libusb-win32 des installations d'origine n'est
 //!   pas utilisable par libusb 1.0 sans libusbK.dll.
+//! - Linux : l'appareil appartient à root ; sans la règle udev de Folie-DMX
+//!   (`packaging/linux/60-folie-dmx.rules`), l'ouverture est refusée (`OutputError::Access`).
 //! - Un seul uDMX géré : le premier trouvé.
 //! - L'appareil est lent (USB basse vitesse, paquets de 8 octets) : l'envoi se fait dans un
 //!   thread, seulement quand les valeurs changent, et au moins une fois par seconde.
@@ -85,6 +87,7 @@ impl From<rusb::Error> for OutputError {
     fn from(err: rusb::Error) -> Self {
         match err {
             rusb::Error::NoDevice | rusb::Error::NotFound => OutputError::Disconnected,
+            rusb::Error::Access => OutputError::Access("uDMX".into()),
             other => OutputError::Usb(other.to_string()),
         }
     }

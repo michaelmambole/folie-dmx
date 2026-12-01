@@ -1,7 +1,7 @@
 # Raccourcis clavier
 
-Les touches sans Cmd ni Option sont les mêmes sur Mac et sous Windows. Ailleurs, **Ctrl**
-remplace **Cmd** et **Alt** remplace **Option** sous Windows, sauf pour les dispositions
+Les touches sans Cmd ni Option sont les mêmes partout. Ailleurs, **Ctrl** remplace
+**Cmd** et **Alt** remplace **Option** sous Windows et Linux, sauf pour les dispositions
 de fenêtres : Ctrl Alt vaut AltGr sur un clavier français, elles passent donc par
 **Ctrl Maj**.
 
@@ -21,7 +21,7 @@ lettres ; Échap en sort).
 | flèche gauche | Previous : fixture précédente |
 | R | le programmer lâche la sélection |
 | Maj R | Release : la sélection est marquée relâchée, pour la prochaine cue |
-| Cmd Z (Ctrl Z sous Windows) | Oops : annule la dernière opération de programmation |
+| Cmd Z (Ctrl Z sous Windows et Linux) | Oops : annule la dernière opération de programmation |
 | F1 | aide des commandes |
 
 ## Ligne de commande

@@ -33,6 +33,8 @@ fn main() -> eframe::Result {
     let main = screens::rescue(main, &screens::displays(), 0);
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Folie-DMX")
+        // Sous Linux (Wayland), relie la fenêtre au fichier folie-dmx.desktop : icône et nom.
+        .with_app_id("folie-dmx")
         .with_inner_size(main.size().unwrap_or(eframe::egui::vec2(1100.0, 760.0)))
         .with_min_inner_size([700.0, 480.0])
         .with_fullscreen(main.fullscreen)

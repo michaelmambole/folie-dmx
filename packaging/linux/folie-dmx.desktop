@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Folie-DMX
+GenericName=Console lumière
+GenericName[en]=Lighting console
+Comment=Console lumière DMX : patch, cues, effets, Art-Net, sACN, interfaces USB
+Comment[en]=DMX lighting console: patch, cues, effects, Art-Net, sACN, USB interfaces
+Exec=folie-dmx
+Icon=folie-dmx
+Terminal=false
+Categories=AudioVideo;
+Keywords=DMX;lumière;lighting;Art-Net;sACN;console;
+StartupWMClass=folie-dmx

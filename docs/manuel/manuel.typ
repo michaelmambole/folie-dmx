@@ -71,7 +71,7 @@
   #text(size: 20pt, fill: ambre)[Manuel utilisateur]
   #v(1.6em)
   #text(size: 11.5pt, fill: rgb("#b8bcc4"))[
-    Console lumière libre pour Mac et Windows,\
+    Console lumière libre pour Mac, Windows et Linux,\
     inspirée de la grandMA2.
   ]
 ])

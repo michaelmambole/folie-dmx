@@ -50,7 +50,11 @@ Quelques précisions :
 - **DMX4ALL** : seuls les canaux qui changent partent. Les anciens modèles à 19 200 bauds
   ne sont pas gérés.
 - **uDMX sous Windows** : il faut d'abord associer le pilote **WinUSB** au uDMX avec
-  l'outil gratuit **Zadig** (<https://zadig.akeo.ie>). Rien à installer sur Mac.
+  l'outil gratuit **Zadig** (<https://zadig.akeo.ie>). Rien à installer sur Mac. Sous
+  Linux, il faut la règle udev de Folie-DMX (voir « Accès aux interfaces USB » au chapitre
+  Prise en main).
+- **Linux, « accès refusé à l'interface »** : le compte n'a pas le droit d'ouvrir le port.
+  Ajoutez-le au groupe `dialout` ou installez la règle udev (même section).
 
 ### Un seul univers par interface USB
 
@@ -68,7 +72,8 @@ seconde et la reprend dès qu'elle revient ; la ligne de commande annonce alors
 ### Diagnostic en ligne de commande
 
 Folie est livré avec un petit outil de diagnostic, `folie` (`folie.exe` sous Windows ;
-sur Mac, dans `Folie-DMX.app/Contents/MacOS/`), à lancer dans un terminal :
+sur Mac, dans `Folie-DMX.app/Contents/MacOS/` ; sous Linux, installé avec le paquet .deb,
+ou dans l'AppImage, `usr/bin/folie`), à lancer dans un terminal :
 
 | Commande | Effet |
 |---|---|
