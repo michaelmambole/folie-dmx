@@ -108,6 +108,8 @@ struct Item {
     /// Executors qui le jouent en ce moment.
     executors: Vec<u32>,
     detail: String,
+    /// Vignette du gobo (preset Gobo).
+    gobo: Option<folie_fixture::gobo::Image>,
 }
 
 impl PoolsView {
@@ -140,6 +142,7 @@ impl PoolsView {
                     marker: exact.then_some(theme::SELECTION),
                     executors: Vec::new(),
                     detail: format!("{} cible(s)", g.targets.len()),
+                    gobo: None,
                 }
             })
             .collect();
@@ -199,6 +202,9 @@ impl PoolsView {
                     marker: in_programmer.contains(&(current, *n)).then_some(theme::PROGRAMMER),
                     executors: in_use.get(&(current, *n)).cloned().unwrap_or_default(),
                     detail: format!("{} fixture(s)", p.values.len()),
+                    gobo: (current == FeatureGroup::Gobo)
+                        .then(|| folie_control::preset_gobo(p, &console.show.patch))
+                        .flatten(),
                 }
             })
             .collect();
@@ -256,6 +262,7 @@ impl PoolsView {
                     marker: running.map(|_| theme::GO),
                     executors: Vec::new(),
                     detail,
+                    gobo: None,
                 }
             })
             .collect();
@@ -464,12 +471,21 @@ fn cell(ui: &mut egui::Ui, number: u32, item: Option<&Item>, armed: bool) -> egu
         theme::led(&painter, egui::pos2(rect.right() - 24.0, led_y), Some(marker));
     }
 
+    // Vignette du gobo à droite, sous les LED ; le nom lui laisse la place.
+    let mut name_width = rect.width() - 22.0;
+    if let Some(image) = &item.gobo {
+        let size = 26.0;
+        let thumb = egui::Rect::from_min_size(egui::pos2(rect.right() - size - 6.0, rect.top() + 20.0), egui::vec2(size, size));
+        crate::gobo_ui::paint(ui.ctx(), &painter, thumb, image, Color32::WHITE);
+        name_width -= size + 4.0;
+    }
+
     // Nom : deux lignes au plus, coupé proprement.
     let mut job = egui::text::LayoutJob::simple(
         item.name.clone(),
         FontId::new(13.0, theme::medium()),
         theme::TEXT,
-        rect.width() - 22.0,
+        name_width,
     );
     job.wrap.max_rows = 2;
     job.wrap.break_anywhere = false;

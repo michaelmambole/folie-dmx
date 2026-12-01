@@ -37,6 +37,20 @@ distribuées sous licence Apache 2.0 : voir [`LICENSE-QLCPLUS.txt`](LICENSE-QLCP
 Copyright de leurs auteurs respectifs (indiqués dans chaque fiche, champ `meta.authors`) et
 du projet Q Light Controller Plus (Massimo Callegari et contributeurs).
 
+## Images de gobos (`gobos.zip`)
+
+Vignettes PNG 64 × 64 (clair = lumière, noir = métal) des gobos que désignent les fiches :
+`gobos/<nom>.png` pour les images d'Open Fixture Library (`resources/gobos`, licence MIT
+ci-dessous), `qlcplus/<dossier>/<nom>.png` pour celles de QLC+ (`resources/gobos`, licence
+Apache 2.0, voir [`LICENSE-QLCPLUS.txt`](LICENSE-QLCPLUS.txt)). Ce sont des **versions
+modifiées** : rasterisées depuis le SVG, réduites, posées sur fond blanc. Mise à jour avec
+`scripts/gobos-sync.sh`, après les deux scripts ci-dessus.
+
+Quand Folie lit une fiche, il range dans la fiche elle-même les images qu'elle désigne :
+elles suivent ensuite la fiche dans les shows et les copies modifiées. Les images des
+archives GDTF importées (dossier `wheels/`) sont réduites de la même façon et rangées dans
+la fiche de la bibliothèque personnelle.
+
 ## Fiches de Folie
 
 | Fichier | Origine |

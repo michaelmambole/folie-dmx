@@ -3,8 +3,9 @@
 //! ensuite comme n'importe quelle autre fiche.
 //!
 //! Gardé : modes, canaux (fins compris), plages nommées, roues (couleurs et gobos),
-//! angles de pan/tilt, valeurs par défaut, cellules répétées (GeometryReference).
-//! Laissé de côté : modèles 3D, images de gobos, canaux virtuels, univers secondaires.
+//! images des gobos (PNG du dossier `wheels/`, réduites et rangées dans la fiche), angles
+//! de pan/tilt, valeurs par défaut, cellules répétées (GeometryReference).
+//! Laissé de côté : modèles 3D, images de gobos en SVG, canaux virtuels, univers secondaires.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -29,13 +30,26 @@ pub fn convert_archive(bytes: &[u8]) -> Result<Converted, String> {
     let mut file = archive.by_name("description.xml").map_err(|_| "description.xml absent de l'archive".to_string())?;
     let mut xml = String::new();
     file.read_to_string(&mut xml).map_err(|e| format!("description.xml illisible : {e}"))?;
-    convert_xml(&xml)
+    drop(file);
+    // Images des emplacements de roue : `wheels/<MediaFileName>.png`.
+    let mut media = |name: &str| {
+        let mut file = archive.by_name(&format!("wheels/{name}.png")).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    };
+    convert(&xml, &mut media)
+}
+
+/// Lit le `description.xml` d'une fiche GDTF.
+pub fn convert_xml(xml: &str) -> Result<Converted, String> {
+    convert(xml, &mut |_| None)
 }
 
 type Node<'a, 'i> = roxmltree::Node<'a, 'i>;
 
-/// Lit le `description.xml` d'une fiche GDTF.
-pub fn convert_xml(xml: &str) -> Result<Converted, String> {
+/// `media` : image d'un emplacement de roue d'après son `MediaFileName`.
+fn convert(xml: &str, media: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<Converted, String> {
     let doc = roxmltree::Document::parse(xml.trim_start_matches('\u{feff}')).map_err(|e| format!("XML invalide : {e}"))?;
     let fixture = doc
         .descendants()
@@ -46,12 +60,26 @@ pub fn convert_xml(xml: &str) -> Result<Converted, String> {
     let name = Some(attr(fixture, "LongName")).filter(|s| !s.is_empty()).unwrap_or_else(|| attr(fixture, "Name"));
     let short_name = attr(fixture, "ShortName");
 
+    let mut images: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut image = |name: &str| -> Option<String> {
+        images
+            .entry(name.to_string())
+            .or_insert_with(|| {
+                let png = crate::gobo::thumbnail(&media(name)?).ok()?;
+                Some(crate::gobo::embedded_resource(&format!("gdtf/{name}"), &png).to_string())
+            })
+            .clone()
+    };
     let wheels: BTreeMap<String, Vec<Slot>> = child(fixture, "Wheels")
         .map(|w| {
             elements(w, "Wheel")
                 .map(|wheel| {
                     let slots = elements(wheel, "Slot")
-                        .map(|s| Slot { name: attr(s, "Name"), color: s.attribute("Color").and_then(cie_to_hex) })
+                        .map(|s| Slot {
+                            name: attr(s, "Name"),
+                            color: s.attribute("Color").and_then(cie_to_hex),
+                            image: s.attribute("MediaFileName").map(str::trim).filter(|m| !m.is_empty()).and_then(&mut image),
+                        })
                         .collect();
                     (attr(wheel, "Name"), slots)
                 })
@@ -167,6 +195,8 @@ pub fn convert_xml(xml: &str) -> Result<Converted, String> {
 struct Slot {
     name: String,
     color: Option<String>,
+    /// Ressource embarquée (JSON) : vignette de l'image du gobo.
+    image: Option<String>,
 }
 
 fn child<'a, 'i>(node: Node<'a, 'i>, tag: &str) -> Option<Node<'a, 'i>> {
@@ -405,6 +435,9 @@ fn capability(range: &Range, wheels: &BTreeMap<String, Vec<Slot>>) -> Value {
                 if let Some(index) = range.set.and_then(|s| s.attribute("WheelSlotIndex")?.parse::<u32>().ok()).filter(|i| *i > 0) {
                     cap.insert("slotNumber".into(), json!(index));
                 }
+                if let Some(resource) = wheel_slot(range, wheels).and_then(|s| serde_json::from_str::<Value>(s.image.as_ref()?).ok()) {
+                    cap.insert("resource".into(), resource);
+                }
                 "WheelSlot"
             }
         }
@@ -462,7 +495,7 @@ fn capability(range: &Range, wheels: &BTreeMap<String, Vec<Slot>>) -> Value {
 fn wheel_slot<'w>(range: &Range, wheels: &'w BTreeMap<String, Vec<Slot>>) -> Option<&'w Slot> {
     let wheel = wheels.get(range.function.attribute("Wheel")?)?;
     let index: usize = range.set?.attribute("WheelSlotIndex")?.parse().ok()?;
-    wheel.get(index.checked_sub(1)?).filter(|slot| !slot.name.is_empty() || slot.color.is_some())
+    wheel.get(index.checked_sub(1)?).filter(|slot| !slot.name.is_empty() || slot.color.is_some() || slot.image.is_some())
 }
 
 /// Couleur GDTF (CIE 1931 « x,y,Y ») en "#rrggbb", à pleine luminosité.
@@ -522,6 +555,43 @@ mod tests {
         assert_eq!(param("Red").default, 255 << 8, "rouge à fond par défaut");
         let shutter: Vec<&str> = param("Shutter").capabilities.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(shutter, ["Fermé", "Ouvert", "Strobe", "Ouvert"]);
+    }
+
+    /// Les images du dossier `wheels/` de l'archive deviennent des vignettes rangées dans
+    /// la fiche ; un gobo sans image garde son nom seul.
+    #[test]
+    fn gobo_images_from_the_archive() {
+        use std::io::Write;
+        let path = format!("{}/testdata/gdtf/BlenderDMX@BeskydBeam@version10.gdtf", env!("CARGO_MANIFEST_DIR"));
+        let mut original = zip::ZipArchive::new(std::io::Cursor::new(std::fs::read(path).unwrap())).unwrap();
+        let mut xml = String::new();
+        original.by_name("description.xml").unwrap().read_to_string(&mut xml).unwrap();
+        // Gobo blanc sur noir, comme dans les archives GDTF.
+        let mut image = image::RgbImage::new(100, 100);
+        for (x, _, pixel) in image.enumerate_pixels_mut() {
+            *pixel = if x < 50 { image::Rgb([255, 255, 255]) } else { image::Rgb([0, 0, 0]) };
+        }
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("description.xml", options).unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+        zip.start_file("wheels/image_0002.png", options).unwrap();
+        zip.write_all(&png).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+
+        let fixture = parsed(&convert_archive(&bytes).unwrap());
+        let gobo = fixture.modes[0].parameters.iter().find(|p| p.name == "Gobo 1").unwrap();
+        let with_image: Vec<&str> =
+            gobo.capabilities.iter().filter_map(|c| c.resource.as_deref()).collect();
+        assert!(!with_image.is_empty() && with_image.iter().all(|r| *r == "gdtf/image_0002"), "{with_image:?}");
+        let (_, _, rgba) = crate::gobo::decode(&fixture.gobos["gdtf/image_0002"]).unwrap();
+        let at = |x: usize, y: usize| rgba[(y * crate::gobo::SIZE as usize + x) * 4];
+        assert_eq!((at(16, 32), at(48, 32)), (255, 0), "clair à gauche, métal à droite");
+        assert!(gobo.capabilities.iter().any(|c| c.label.contains("Gobo 3") && c.resource.is_none()));
     }
 
     #[test]

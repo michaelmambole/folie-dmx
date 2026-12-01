@@ -337,7 +337,17 @@ fn range_capability(channel: &Channel, cap: &Cap) -> Map<String, Value> {
             _ => Value::Object(channel_capability(channel)),
         },
     };
-    object(value)
+    let mut value = object(value);
+    // Image du gobo (« Robe/gobo00004.svg », dans resources/gobos de QLC+) : la plage la
+    // porte elle-même, une fiche QLC+ n'ayant pas de roue (voir `gobo`).
+    if value.get("type").and_then(Value::as_str) == Some("WheelSlot")
+        && let Some(stem) = cap.res1.strip_suffix(".svg").or_else(|| cap.res1.strip_suffix(".png"))
+        && !stem.is_empty()
+        && !stem.contains("..")
+    {
+        value.insert("resource".into(), json!(format!("qlcplus/{stem}")));
+    }
+    value
 }
 
 /// « Red » -> « Red », « WarmWhite » -> « Warm White », « UV » -> « UV ».

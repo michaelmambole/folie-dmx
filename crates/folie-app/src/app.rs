@@ -4981,6 +4981,70 @@ mod tests {
         }
     }
 
+    /// Vignettes de gobos : menu des plages (fenêtre Fixtures), gobo en cours à côté du menu,
+    /// presets Gobo, et le gobo projeté au sol dans la vue Scène.
+    #[test]
+    fn gobo_thumbnails_in_fixtures_presets_and_stage() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Fixtures);
+        workspace.windows[0].placement = Placement::at_size(egui::pos2(1000.0, 40.0), egui::vec2(560.0, 1000.0));
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Presets,
+            placement: Placement::at_size(egui::pos2(1580.0, 40.0), egui::vec2(600.0, 330.0)),
+            preset_family: Some("gobo".into()),
+        });
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Stage,
+            placement: Placement::at_size(egui::pos2(1580.0, 400.0), egui::vec2(900.0, 600.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2500.0, 1080.0));
+        let app = harness.state_mut();
+        let spot = app.library.get("varytec/hero-spot-230").unwrap().clone();
+        let has_images = |p: &folie_fixture::Parameter| p.attribute == folie_fixture::Attribute::Gobo && p.capabilities.iter().any(|c| c.resource.is_some());
+        let mode = spot.modes.iter().position(|m| m.parameters.iter().any(has_images)).unwrap();
+        let wheel = spot.modes[mode].parameters.iter().find(|p| has_images(p)).unwrap().clone();
+        app.console
+            .show
+            .patch
+            .add(folie_fixture::PatchedFixture { id: FixtureId(1), name: "Spot 1".into(), fixture_type: spot, mode, universe: 0, address: 1 })
+            .unwrap();
+        app.patch_changed();
+        let gobos: Vec<&folie_fixture::Capability> = wheel.capabilities.iter().filter(|c| c.resource.is_some()).collect();
+        let console = &mut harness.state_mut().console;
+        console.execute("Fixture 1 At 100").unwrap();
+        for (n, cap) in gobos.iter().take(3).enumerate() {
+            console.set_like(&wheel, cap.select_value());
+            console.store_preset(FeatureGroup::Gobo, n as u32 + 1, Some(format!("Gobo {}", n + 1))).unwrap();
+        }
+        // Programmer : le deuxième gobo, projecteur allumé, faisceau vers le sol.
+        console.set_like(&wheel, gobos[1].select_value());
+        for name in ["Pan", "Tilt"] {
+            let p = console.show.patch.fixtures()[0].mode().parameters.iter().find(|p| p.name == name).unwrap().clone();
+            console.set_like(&p, 32768);
+        }
+        settle(&mut harness);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("gobos.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_role_and_label(Role::ComboBox, &wheel.base_name).click();
+        harness.run_steps(2);
+        harness.get_by_label(&gobos[2].label);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("gobos-menu.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label(&gobos[2].label).click();
+        settle(&mut harness);
+        let key = folie_fixture::ParamKey { fixture: FixtureId(1), parameter: wheel_index(&harness, &wheel.name) };
+        assert_eq!(harness.state().console.programmer().get(&key), Some(&gobos[2].select_value()));
+    }
+
+    fn wheel_index(harness: &Harness<'_, FolieApp>, name: &str) -> usize {
+        harness.state().console.show.patch.fixtures()[0].mode().parameters.iter().position(|p| p.name == name).unwrap()
+    }
+
     #[test]
     fn presets_pool_shows_colors_and_states() {
         let mut workspace = test_workspace();

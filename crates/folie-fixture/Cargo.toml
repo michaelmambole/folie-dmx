@@ -13,3 +13,15 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# Vignettes de gobos : lecture, réduction et écriture des PNG (déjà tiré par eframe).
+image = { version = "0.25", default-features = false, features = ["png"] }
+base64 = "0.22"
+# Rasterisation des gobos SVG d'OFL et de QLC+, seulement pour fabriquer library/gobos.zip.
+resvg = { version = "0.50", default-features = false, optional = true }
+
+[features]
+pack = ["dep:resvg"]
+
+[[example]]
+name = "gobo_pack"
+required-features = ["pack"]

@@ -10,6 +10,7 @@ mod faders;
 mod fixture_sheet;
 mod fixture_editor;
 mod fixtures;
+mod gobo_ui;
 mod library_ui;
 mod monitor;
 mod ofl_online;

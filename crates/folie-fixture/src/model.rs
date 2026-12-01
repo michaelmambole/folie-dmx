@@ -211,8 +211,9 @@ pub struct Capability {
     pub hidden: bool,
     /// Angle physique au début et à la fin de la plage, en degrés.
     pub angle: Option<(f32, f32)>,
-    /// Image de l'emplacement de roue, telle que la donne la fiche OFL (« gobos/rays » :
-    /// ressource d'Open Fixture Library). Gardée pour afficher des vignettes de gobos.
+    /// Image de l'emplacement de roue : clé de [`crate::gobo`] (« gobos/rays » : ressource
+    /// d'Open Fixture Library). L'image elle-même est dans [`FixtureType::gobos`], ou dans
+    /// les images livrées avec Folie.
     pub resource: Option<String>,
 }
 
@@ -290,6 +291,8 @@ pub struct FixtureType {
     /// Texte OFL d'origine : il est recopié dans le show pour qu'il reste lisible
     /// sur une machine dont la bibliothèque est différente.
     pub ofl_source: String,
+    /// Images de gobos portées par la fiche, par clé (voir [`crate::gobo`]).
+    pub gobos: crate::gobo::Images,
 }
 
 impl FixtureType {

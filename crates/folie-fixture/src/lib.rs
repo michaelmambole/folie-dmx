@@ -8,6 +8,7 @@
 pub mod archive;
 pub mod edit;
 pub mod gdtf;
+pub mod gobo;
 pub mod library;
 pub mod model;
 pub mod ofl;

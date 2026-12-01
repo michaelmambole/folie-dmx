@@ -17,7 +17,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use folie_fixture::{FeatureGroup, FixtureId, FixtureType, Library, Patch, PatchedFixture, Target, ofl};
+use folie_fixture::{FeatureGroup, FixtureId, FixtureType, Library, Patch, PatchedFixture, Target, gobo, ofl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -820,14 +820,20 @@ fn resolve_types(
     let mut types = BTreeMap::new();
     for (key, e) in embedded {
         let in_library = library.get(key);
+        // Images de gobos que la fiche du show désigne sans les porter (show enregistré
+        // avant qu'elles existent) : celles livrées avec Folie.
         let parsed = (!e.ofl.is_null())
-            .then(|| ofl::parse(&e.ofl.to_string(), key, &e.manufacturer))
+            .then(|| {
+                let text = e.ofl.to_string();
+                let text = gobo::embed(&text, |k| library.gobo(k)).unwrap_or(text);
+                ofl::parse(&text, key, &e.manufacturer)
+            })
             .transpose();
         let fixture_type = match (parsed, in_library) {
             (Ok(Some(t)), library_type) => {
-                let same = library_type
-                    .and_then(|l| serde_json::from_str::<Value>(&l.ofl_source).ok())
-                    .is_none_or(|l| l == e.ofl);
+                // Images de gobos mises à part.
+                let library_ofl = library_type.and_then(|l| serde_json::from_str::<Value>(&l.ofl_source).ok());
+                let same = library_ofl.as_ref().is_none_or(|l| gobo::strip(l) == gobo::strip(&e.ofl));
                 if !same {
                     warnings.push(format!(
                         "La fiche « {key} » du show diffère de la bibliothèque : la version du show est utilisée"
@@ -1202,5 +1208,31 @@ mod tests {
         let loaded = from_json(&file.to_string(), &library).unwrap();
         assert_eq!(loaded.show.patch.fixtures().len(), 3);
         assert!(loaded.warnings[0].contains("diffère"), "{:?}", loaded.warnings);
+    }
+
+    /// Les images de gobos voyagent avec la fiche dans le show ; un show enregistré sans
+    /// elles (avant qu'elles existent) reprend celles de la bibliothèque, sans avertissement.
+    #[test]
+    fn gobo_images_travel_with_the_show() {
+        let library = library();
+        let mut show = sample(&library);
+        let spot = library.get("varytec/hero-spot-230").unwrap().clone();
+        assert!(!spot.gobos.is_empty());
+        show.patch
+            .add(PatchedFixture { id: FixtureId(20), name: "Spot".into(), fixture_type: spot.clone(), mode: 0, universe: 0, address: 200 })
+            .unwrap();
+        let json = to_json(&show);
+
+        let alone = from_json(&json, &Library::default()).unwrap();
+        let fixture = alone.show.patch.fixtures().iter().find(|f| f.id == FixtureId(20)).unwrap();
+        assert_eq!(fixture.fixture_type.gobos, spot.gobos, "sans bibliothèque, images du show");
+
+        let mut old: Value = serde_json::from_str(&json).unwrap();
+        let ofl = &mut old["fixture_types"]["varytec/hero-spot-230"]["ofl"];
+        *ofl = gobo::strip(ofl);
+        let loaded = from_json(&old.to_string(), &library).unwrap();
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        let fixture = loaded.show.patch.fixtures().iter().find(|f| f.id == FixtureId(20)).unwrap();
+        assert_eq!(fixture.fixture_type.gobos, spot.gobos, "ancien show : images de la bibliothèque");
     }
 }

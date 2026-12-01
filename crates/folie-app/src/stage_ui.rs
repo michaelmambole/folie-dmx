@@ -132,6 +132,8 @@ struct Look {
     intensity: f32,
     color: Color32,
     direction: Vec3,
+    /// Gobo en place, s'il a une image : projeté dans la tache au sol.
+    gobo: Option<folie_fixture::gobo::Image>,
 }
 
 fn look(console: &Console, snapshot: &Snapshot, fixture: &PatchedFixture, position: Vec3, floor: bool) -> Look {
@@ -153,7 +155,11 @@ fn look(console: &Console, snapshot: &Snapshot, fixture: &PatchedFixture, positi
         // Posé au sol : le projecteur est retourné, son faisceau part vers le haut.
         direction.y = -direction.y;
     }
-    Look { position, intensity, color, direction }
+    let gobo = parameters
+        .iter()
+        .filter(|p| p.attribute == Attribute::Gobo)
+        .find_map(|p| folie_control::gobo_image(&fixture.fixture_type, p, live(p)?));
+    Look { position, intensity, color, direction, gobo }
 }
 
 /// Placement automatique : les projecteurs du patch alignés sur une perche, dans l'ordre.
@@ -463,7 +469,16 @@ fn draw_scene(
                 line(look.position, end, Stroke::new(3.0, look.color.gamma_multiply(alpha)));
                 if on_floor && let Some((spot, depth)) = camera.project(end, rect) {
                     let radius = (rect.height() * 0.6 / depth).max(3.0);
-                    painter.circle_filled(spot, radius, look.color.gamma_multiply(0.35 * look.intensity));
+                    let projected = look.gobo.as_ref().is_some_and(|image| {
+                        let tint = look.color.gamma_multiply(0.25 + 0.6 * look.intensity);
+                        // Plus grand que la tache simple : le motif doit se lire.
+                        let side = (radius * 4.0).max(28.0);
+                        let spot_rect = Rect::from_center_size(spot, vec2(side, side));
+                        crate::gobo_ui::paint_light(ui.ctx(), &painter, spot_rect, image, tint)
+                    });
+                    if !projected {
+                        painter.circle_filled(spot, radius, look.color.gamma_multiply(0.35 * look.intensity));
+                    }
                 }
             }
             // Bloc du projecteur : un cube en fil de fer, rempli de sa couleur quand il éclaire.

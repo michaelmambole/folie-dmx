@@ -449,6 +449,12 @@ pub fn parse(json: &str, key: &str, manufacturer: &str) -> Result<FixtureType, O
         modes,
         warnings,
         ofl_source: json.to_string(),
+        // Images embarquées (fiche exportée, importée de GDTF, ou recopiée dans un show).
+        gobos: if json.contains("\"image\"") {
+            serde_json::from_str(json).map(|v| crate::gobo::images_of(&v)).unwrap_or_default()
+        } else {
+            Default::default()
+        },
     })
 }
 
@@ -665,6 +671,8 @@ fn color_name(color: &str) -> &str {
 fn convert_capability(cap: &OflCapability, range: std::ops::RangeInclusive<u16>, wheels: &Wheels) -> Capability {
     let extra = &cap.extra;
     if let Some((kind, label, resource)) = wheels.capability(cap) {
+        // Fiches converties (QLC+, GDTF) : image portée par la plage elle-même.
+        let resource = resource.or_else(|| extra.get("resource").and_then(crate::gobo::resource_key));
         let label = match &cap.comment {
             Some(comment) if !comment.eq_ignore_ascii_case(&label) => format!("{label} — {comment}"),
             _ => label,
@@ -852,11 +860,7 @@ fn slot_view(wheel: Option<&OflWheel>, n: f64) -> SlotView {
     };
     // Rang parmi les emplacements de même type : « Gobo 3 » est le troisième gobo.
     let rank = wheel.slots[..index].iter().filter(|s| s.kind == slot.kind).count();
-    let resource = match &slot.resource {
-        Some(Value::String(path)) => Some(path.clone()),
-        Some(Value::Object(object)) => object.get("key").and_then(Value::as_str).map(String::from),
-        _ => None,
-    };
+    let resource = slot.resource.as_ref().and_then(crate::gobo::resource_key);
     let resource_name = resource.as_deref().and_then(|r| r.rsplit('/').next()).map(|r| r.replace('-', " "));
     let color_wheel = is_color_wheel(wheel);
     let (kind, generic) = match slot.kind.as_str() {

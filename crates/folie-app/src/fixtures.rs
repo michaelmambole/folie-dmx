@@ -13,6 +13,7 @@ use folie_fixture::{
 };
 
 use crate::app::DisplayMode;
+use crate::gobo_ui;
 use crate::library_ui::{self, ImportDialog, ImportOutcome};
 use crate::ofl_online::{self, OflSite, OnlineSearch, SearchOutcome};
 use crate::theme::{self, Source};
@@ -1102,9 +1103,16 @@ impl Row<'_> {
         }
         let current = parameter.capability_at(value);
         let mut chosen = None;
+        let fixture_type = &self.fixture.fixture_type;
+        let image = |cap: &Capability| cap.resource.as_ref().and_then(|r| fixture_type.gobos.get(r));
+        // Roue avec des images : les plages sans image gardent leur place, la liste reste alignée.
+        let images = parameter.capabilities.iter().any(|c| image(c).is_some());
         ui.horizontal(|ui| {
             if let Some(rgb) = current.and_then(preset_color) {
                 swatch(ui, rgb);
+            }
+            if let Some(image) = current.and_then(image) {
+                gobo_ui::thumb(ui, image, 18.0);
             }
             egui::ComboBox::from_id_salt(("capability", self.index))
                 .width(MENU_WIDTH)
@@ -1115,6 +1123,15 @@ impl Row<'_> {
                         ui.horizontal(|ui| {
                             if let Some(rgb) = preset_color(cap) {
                                 swatch(ui, rgb);
+                            }
+                            match image(cap) {
+                                Some(image) => {
+                                    gobo_ui::thumb(ui, image, 18.0);
+                                }
+                                None if images => {
+                                    ui.add_space(18.0);
+                                }
+                                None => {}
                             }
                             let selected = current.is_some_and(|c| c.range == cap.range);
                             if ui.selectable_label(selected, &cap.label).clicked() {

@@ -150,6 +150,23 @@ pub fn preset_color(preset: &Preset, patch: &Patch) -> Option<[u8; 3]> {
     Some([channel(0), channel(1), channel(2)])
 }
 
+/// Image du gobo qu'un paramètre montre à cette valeur, si la fiche en a une.
+pub fn gobo_image(fixture_type: &folie_fixture::FixtureType, parameter: &Parameter, value: u16) -> Option<folie_fixture::gobo::Image> {
+    let resource = parameter.capability_at(value)?.resource.as_ref()?;
+    fixture_type.gobos.get(resource).cloned()
+}
+
+/// Gobo que choisit un preset : celui de la première fixture (par numéro) dont une roue de
+/// gobos est réglée sur un emplacement qui a une image.
+pub fn preset_gobo(preset: &Preset, patch: &Patch) -> Option<folie_fixture::gobo::Image> {
+    preset.values.iter().find_map(|(id, values)| {
+        let fixture = patch.get(*id)?;
+        fixture.mode().parameters.iter().filter(|p| p.attribute == Attribute::Gobo).find_map(|p| {
+            gobo_image(&fixture.fixture_type, p, *values.get(&p.name)?)
+        })
+    })
+}
+
 /// Contenu d'un programmer : valeurs, liens aux presets, relâchés et effets.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ProgrammerState {
@@ -1323,6 +1340,29 @@ mod tests {
         assert_eq!(preset_color(&wheel, &c.show.patch), Some([0, 255, 0]));
         // Le Sunstrip n'a pas de couleur.
         assert_eq!(preset_color(&preset(&[("Dimmer 1", 65_535)], 10), &c.show.patch), None);
+    }
+
+    #[test]
+    fn preset_gobos() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../library"));
+        let (library, _) = Library::load_dir(root);
+        let spot = library.get("varytec/hero-spot-230").unwrap().clone();
+        let is_wheel = |p: &&Parameter| p.attribute == Attribute::Gobo && p.capabilities.iter().any(|c| c.resource.is_some());
+        let mode = spot.modes.iter().position(|m| m.parameters.iter().any(|p| is_wheel(&p))).unwrap();
+        let mut patch = Patch::default();
+        patch
+            .add(PatchedFixture { id: FixtureId(5), name: "Spot".into(), fixture_type: spot.clone(), mode, universe: 0, address: 1 })
+            .unwrap();
+        let wheel = spot.modes[mode].parameters.iter().find(is_wheel).unwrap();
+        let with_image = wheel.capabilities.iter().find(|c| c.resource.is_some()).unwrap();
+        let open = wheel.capabilities.iter().find(|c| c.resource.is_none()).unwrap();
+        let preset = |value: u16| folie_show::Preset {
+            name: String::new(),
+            values: std::collections::BTreeMap::from([(FixtureId(5), [(wheel.name.clone(), value)].into())]),
+        };
+        let image = preset_gobo(&preset(with_image.select_value()), &patch).expect("image du gobo");
+        assert_eq!(image, spot.gobos[with_image.resource.as_ref().unwrap()]);
+        assert!(preset_gobo(&preset(open.select_value()), &patch).is_none(), "emplacement sans image : rien");
     }
 
     #[test]

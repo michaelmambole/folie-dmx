@@ -277,6 +277,7 @@ mod tests {
             }],
             warnings: Vec::new(),
             ofl_source: String::new(),
+            gobos: Default::default(),
         })
     }
 

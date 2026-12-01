@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::FixtureType;
+use crate::gobo;
 use crate::archive::{ARCHIVE_FILE, Archive, ModeSummary, QLC_ARCHIVE_FILE};
 use crate::ofl;
 
@@ -35,6 +36,8 @@ pub struct Entry {
     /// Texte de recherche : constructeur et nom, en minuscules sans accents.
     search: String,
     archive: Option<Arc<Archive>>,
+    /// Images livrées, ajoutées à la fiche quand on la lit.
+    gobos: Option<Arc<gobo::Archive>>,
     fixture: OnceLock<Result<Arc<FixtureType>, String>>,
 }
 
@@ -49,6 +52,7 @@ impl Entry {
             origin,
             search: search_text(&fixture.manufacturer, &fixture.name, &fixture.short_name),
             archive: None,
+            gobos: None,
             fixture: OnceLock::from(Ok(Arc::new(fixture))),
         }
     }
@@ -63,6 +67,7 @@ impl Entry {
             .get_or_init(|| {
                 let archive = self.archive.as_ref().ok_or("fiche absente")?;
                 let json = archive.read(&self.key)?;
+                let json = with_gobos(json, self.gobos.as_deref());
                 ofl::parse(&json, &self.key, &self.manufacturer).map(Arc::new).map_err(|e| e.to_string())
             })
             .as_ref()
@@ -120,6 +125,8 @@ pub struct Library {
     entries: Vec<Arc<Entry>>,
     by_key: HashMap<String, usize>,
     ofl: Option<OflInfo>,
+    /// Images de gobos livrées (`gobos.zip`).
+    gobos: Option<Arc<gobo::Archive>>,
 }
 
 /// Fichier qui n'a pas pu être importé, avec la raison.
@@ -152,11 +159,20 @@ impl Library {
         let user = user.filter(|dir| dir.is_dir());
         let mut by_key: BTreeMap<String, Entry> = BTreeMap::new();
 
+        let gobos_path = builtin.join(gobo::ARCHIVE_FILE);
+        let gobos = gobos_path.is_file().then(|| gobo::Archive::open_file(&gobos_path)).and_then(|r| match r {
+            Ok(archive) => Some(Arc::new(archive)),
+            Err(message) => {
+                errors.push(LoadError { path: gobos_path.clone(), message });
+                None
+            }
+        });
+
         // Fiches QLC+ converties : les moins prioritaires.
         let qlc_path = builtin.join(QLC_ARCHIVE_FILE);
         if qlc_path.is_file() {
             match Archive::open_file(&qlc_path) {
-                Ok(archive) => add_archive(Arc::new(archive), Origin::Qlc, &mut by_key),
+                Ok(archive) => add_archive(Arc::new(archive), Origin::Qlc, &gobos, &mut by_key),
                 Err(message) => errors.push(LoadError { path: qlc_path, message }),
             }
         }
@@ -173,7 +189,7 @@ impl Library {
         // La plus récente ; à date égale, celle de l'utilisateur.
         if let Some((archive, downloaded)) = archives.into_iter().max_by(|a, b| a.0.index.date.cmp(&b.0.index.date)) {
             let archive = Arc::new(archive);
-            add_archive(archive.clone(), Origin::Ofl, &mut by_key);
+            add_archive(archive.clone(), Origin::Ofl, &gobos, &mut by_key);
             ofl = Some(OflInfo {
                 source: archive.index.source.clone(),
                 date: archive.index.date.clone(),
@@ -182,14 +198,14 @@ impl Library {
             });
         }
 
-        load_into(builtin, Origin::Folie, &mut by_key, &mut errors);
+        load_into(builtin, Origin::Folie, gobos.as_deref(), &mut by_key, &mut errors);
         if let Some(user) = user {
-            load_into(user, Origin::User, &mut by_key, &mut errors);
+            load_into(user, Origin::User, gobos.as_deref(), &mut by_key, &mut errors);
         }
         let mut entries: Vec<_> = by_key.into_values().map(Arc::new).collect();
         entries.sort_by_cached_key(|e| (e.manufacturer != GENERIC, e.manufacturer.to_lowercase(), e.name.to_lowercase()));
         let by_key = entries.iter().enumerate().map(|(i, e)| (e.key.clone(), i)).collect();
-        (Self { entries, by_key, ofl }, errors)
+        (Self { entries, by_key, ofl, gobos }, errors)
     }
 
     /// Toutes les fiches, dans l'ordre d'affichage.
@@ -241,6 +257,11 @@ impl Library {
         names.into_iter().map(str::to_string).collect()
     }
 
+    /// Image de gobo livrée avec Folie (`gobos.zip`), d'après sa clé.
+    pub fn gobo(&self, key: &str) -> Option<gobo::Image> {
+        self.gobos.as_ref()?.get(key)
+    }
+
     /// La fiche complète (lue à la première demande ; `None` si elle est illisible).
     pub fn get(&self, key: &str) -> Option<&Arc<FixtureType>> {
         self.entry(key)?.fixture().ok()
@@ -248,7 +269,12 @@ impl Library {
 }
 
 /// Fiches d'une archive, lues à la demande.
-fn add_archive(archive: Arc<Archive>, origin: Origin, by_key: &mut BTreeMap<String, Entry>) {
+fn add_archive(
+    archive: Arc<Archive>,
+    origin: Origin,
+    gobos: &Option<Arc<gobo::Archive>>,
+    by_key: &mut BTreeMap<String, Entry>,
+) {
     for item in &archive.index.fixtures {
         let manufacturer_key = item.key.split('/').next().unwrap_or_default();
         let manufacturer = archive
@@ -266,13 +292,29 @@ fn add_archive(archive: Arc<Archive>, origin: Origin, by_key: &mut BTreeMap<Stri
             modes: item.modes.clone(),
             origin,
             archive: Some(archive.clone()),
+            gobos: gobos.clone(),
             fixture: OnceLock::new(),
         };
         by_key.insert(item.key.clone(), entry);
     }
 }
 
-fn load_into(root: &Path, origin: Origin, by_key: &mut BTreeMap<String, Entry>, errors: &mut Vec<LoadError>) {
+/// La fiche avec les images livrées qu'elle désigne : elles la suivent ensuite partout
+/// (show, copie modifiée).
+fn with_gobos(json: String, gobos: Option<&gobo::Archive>) -> String {
+    match gobos {
+        Some(gobos) => gobo::embed(&json, |key| gobos.get(key)).unwrap_or(json),
+        None => json,
+    }
+}
+
+fn load_into(
+    root: &Path,
+    origin: Origin,
+    gobos: Option<&gobo::Archive>,
+    by_key: &mut BTreeMap<String, Entry>,
+    errors: &mut Vec<LoadError>,
+) {
     let mut fail = |path: &Path, message: String| errors.push(LoadError { path: path.to_path_buf(), message });
     let manufacturers = match std::fs::read_dir(root) {
         Ok(entries) => entries,
@@ -294,6 +336,7 @@ fn load_into(root: &Path, origin: Origin, by_key: &mut BTreeMap<String, Entry>, 
             let key = format!("{manufacturer_key}/{}", file_stem(&path));
             let result = std::fs::read_to_string(&path)
                 .map_err(|e| e.to_string())
+                .map(|json| with_gobos(json, gobos))
                 .and_then(|json| ofl::parse(&json, &key, &manufacturer).map_err(|e| e.to_string()));
             match result {
                 Ok(fixture) => {
@@ -646,6 +689,33 @@ mod tests {
             // La roue n'agit qu'avec le Blanc à 0, et ses blancs avec RGB à fond.
             let default = |name: &str| mode.parameters.iter().find(|p| p.name == name).unwrap().default;
             assert_eq!((default("White"), default("Red")), (0, u16::MAX));
+        }
+    }
+
+    /// Les gobos des fiches livrées (OFL, QLC+) ont leur image, rangée dans la fiche lue :
+    /// elle la suit dans les shows.
+    #[test]
+    fn bundled_fixtures_carry_their_gobo_images() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../library"));
+        let (library, errors) = Library::load_dir(root);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(library.gobo("gobos/biohazard").is_some(), "gobos.zip livrée");
+        for (key, resource) in [("varytec/hero-spot-230", "gobos/"), ("involight/led-mh77s", "qlcplus/")] {
+            let fixture = library.get(key).unwrap();
+            let gobos: Vec<&crate::Capability> = fixture
+                .modes
+                .iter()
+                .flat_map(|m| &m.parameters)
+                .flat_map(|p| &p.capabilities)
+                .filter(|c| c.resource.as_deref().is_some_and(|r| r.starts_with(resource)))
+                .collect();
+            assert!(!gobos.is_empty(), "{key} : des gobos avec image");
+            for cap in gobos {
+                let image = &fixture.gobos[cap.resource.as_ref().unwrap()];
+                let (w, h, _) = gobo::decode(image).unwrap();
+                assert_eq!((w, h), (gobo::SIZE, gobo::SIZE));
+            }
+            assert!(fixture.ofl_source.contains("image/png"), "{key} : images dans le texte de la fiche");
         }
     }
 }
