@@ -1,16 +1,122 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::FixtureType;
+use crate::archive::{ARCHIVE_FILE, Archive, ModeSummary};
 use crate::ofl;
 
-/// Ensemble des types de fixtures disponibles, triés par constructeur puis par nom.
+/// D'où vient une fiche. Une fiche de Folie remplace la fiche OFL de même clé, une fiche
+/// de l'utilisateur remplace les deux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Origin {
+    /// Open Fixture Library, lue dans l'archive.
+    Ofl,
+    /// Écrite pour Folie, livrée avec lui (`library/<constructeur>/<modèle>.json`).
+    Folie,
+    /// Bibliothèque de l'utilisateur (fiches importées ou modifiées).
+    User,
+}
+
+/// Une fiche de la bibliothèque. Son résumé (nom, constructeur, modes) est connu d'avance ;
+/// la fiche complète n'est lue qu'à la première demande.
+#[derive(Debug)]
+pub struct Entry {
+    /// "constructeur/modèle"
+    pub key: String,
+    pub manufacturer: String,
+    pub name: String,
+    pub categories: Vec<String>,
+    pub modes: Vec<ModeSummary>,
+    pub origin: Origin,
+    /// Texte de recherche : constructeur et nom, en minuscules sans accents.
+    search: String,
+    archive: Option<Arc<Archive>>,
+    fixture: OnceLock<Result<Arc<FixtureType>, String>>,
+}
+
+impl Entry {
+    fn loaded(fixture: FixtureType, origin: Origin) -> Self {
+        Self {
+            key: fixture.key.clone(),
+            manufacturer: fixture.manufacturer.clone(),
+            name: fixture.name.clone(),
+            categories: fixture.categories.clone(),
+            modes: fixture.modes.iter().map(|m| ModeSummary { name: m.name.clone(), channels: m.footprint }).collect(),
+            origin,
+            search: search_text(&fixture.manufacturer, &fixture.name, &fixture.short_name),
+            archive: None,
+            fixture: OnceLock::from(Ok(Arc::new(fixture))),
+        }
+    }
+
+    pub fn display_name(&self) -> String {
+        format!("{} {}", self.manufacturer, self.name)
+    }
+
+    /// La fiche complète, lue à la première demande.
+    pub fn fixture(&self) -> Result<&Arc<FixtureType>, &str> {
+        self.fixture
+            .get_or_init(|| {
+                let archive = self.archive.as_ref().ok_or("fiche absente")?;
+                let json = archive.read(&self.key)?;
+                ofl::parse(&json, &self.key, &self.manufacturer).map(Arc::new).map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map_err(String::as_str)
+    }
+
+    /// La fiche répond-elle à tous les mots de la recherche ? Un nombre désigne un nombre
+    /// de canaux (« 12 », « 12ch », « 12c ») ou un morceau du nom (« 600 » de « Robin 600 »).
+    pub fn matches(&self, words: &[String]) -> bool {
+        words.iter().all(|word| {
+            let digits = word.strip_suffix("ch").or_else(|| word.strip_suffix('c')).unwrap_or(word);
+            let channels = digits.parse::<u16>().ok();
+            self.search.contains(word.as_str()) || channels.is_some_and(|n| self.modes.iter().any(|m| m.channels == n))
+        })
+    }
+}
+
+/// Mots d'une recherche, dans la même forme que le texte de recherche des fiches.
+pub fn search_words(query: &str) -> Vec<String> {
+    query.split_whitespace().map(fold).filter(|w| !w.is_empty()).collect()
+}
+
+fn search_text(manufacturer: &str, name: &str, short_name: &str) -> String {
+    let mut text = format!("{} {}", fold(manufacturer), fold(name));
+    if !short_name.is_empty() && short_name != name {
+        text.push(' ');
+        text.push_str(&fold(short_name));
+    }
+    // « Générique » se trouve aussi en tapant « generic ».
+    if text.starts_with("generique ") {
+        text.push_str(" generic");
+    }
+    text
+}
+
+/// Minuscules, sans accents ; les séparateurs deviennent des espaces.
+fn fold(text: &str) -> String {
+    slug(text).replace('-', " ")
+}
+
+/// Origine de l'archive OFL utilisée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OflInfo {
+    pub source: String,
+    pub date: String,
+    pub fixtures: usize,
+    /// Archive téléchargée par l'utilisateur (sinon, celle livrée avec Folie).
+    pub downloaded: bool,
+}
+
+/// Ensemble des types de fixtures disponibles, triés par constructeur puis par nom
+/// (le constructeur « Générique » en tête).
 #[derive(Debug, Default, Clone)]
 pub struct Library {
-    pub fixtures: Vec<Arc<FixtureType>>,
-    /// Fiches venues de la bibliothèque de l'utilisateur (importées ou modifiées).
-    user: BTreeSet<String>,
+    entries: Vec<Arc<Entry>>,
+    by_key: HashMap<String, usize>,
+    ofl: Option<OflInfo>,
 }
 
 /// Fichier qui n'a pas pu être importé, avec la raison.
@@ -23,48 +129,128 @@ pub struct LoadError {
 /// Noms des constructeurs, au format OFL : `{"martin": {"name": "Martin"}, …}`.
 const MANUFACTURERS_FILE: &str = "manufacturers.json";
 
+/// Constructeur des fiches génériques de Folie, en tête de liste.
+pub const GENERIC: &str = "Générique";
+
 impl Library {
-    /// Charge `<dossier>/<constructeur>/<modèle>.json`. Un fichier invalide
-    /// n'empêche pas de charger les autres : il est signalé dans la liste d'erreurs.
+    /// Charge `<dossier>/<constructeur>/<modèle>.json`, et l'archive OFL du dossier s'il y en a
+    /// une. Un fichier invalide n'empêche pas de charger les autres : il est signalé dans la
+    /// liste d'erreurs.
     pub fn load_dir(root: &Path) -> (Self, Vec<LoadError>) {
         Self::load(root, None)
     }
 
-    /// Bibliothèque livrée, puis celle de l'utilisateur : une fiche de l'utilisateur
-    /// remplace la fiche livrée de même clé (c'est ainsi qu'on corrige une fiche).
+    /// Bibliothèque livrée, puis celle de l'utilisateur. Par priorité croissante : l'archive
+    /// OFL (la plus récente de celle livrée et de celle téléchargée par l'utilisateur), les
+    /// fiches de Folie, puis celles de l'utilisateur : une fiche de l'utilisateur remplace la
+    /// fiche livrée de même clé (c'est ainsi qu'on corrige une fiche).
     pub fn load(builtin: &Path, user: Option<&Path>) -> (Self, Vec<LoadError>) {
         let mut errors = Vec::new();
-        let mut by_key = BTreeMap::new();
-        load_into(builtin, &mut by_key, &mut errors);
-        let mut user_keys = BTreeSet::new();
-        if let Some(user) = user.filter(|dir| dir.is_dir()) {
-            let mut mine = BTreeMap::new();
-            load_into(user, &mut mine, &mut errors);
-            user_keys = mine.keys().cloned().collect();
-            by_key.extend(mine);
+        let user = user.filter(|dir| dir.is_dir());
+        let mut by_key: BTreeMap<String, Entry> = BTreeMap::new();
+
+        let mut ofl = None;
+        let mut archives = Vec::new();
+        for (dir, downloaded) in [(Some(builtin), false), (user, true)] {
+            let Some(path) = dir.map(|d| d.join(ARCHIVE_FILE)).filter(|p| p.is_file()) else { continue };
+            match Archive::open_file(&path) {
+                Ok(archive) => archives.push((archive, downloaded)),
+                Err(message) => errors.push(LoadError { path, message }),
+            }
         }
-        let mut fixtures: Vec<_> = by_key.into_values().collect();
-        fixtures.sort_by(|a, b| (&a.manufacturer, &a.name).cmp(&(&b.manufacturer, &b.name)));
-        (Self { fixtures, user: user_keys }, errors)
+        // La plus récente ; à date égale, celle de l'utilisateur.
+        if let Some((archive, downloaded)) = archives.into_iter().max_by(|a, b| a.0.index.date.cmp(&b.0.index.date)) {
+            let archive = Arc::new(archive);
+            for item in &archive.index.fixtures {
+                let manufacturer_key = item.key.split('/').next().unwrap_or_default();
+                let manufacturer = archive
+                    .index
+                    .manufacturers
+                    .get(manufacturer_key)
+                    .cloned()
+                    .unwrap_or_else(|| manufacturer_name(manufacturer_key));
+                let entry = Entry {
+                    key: item.key.clone(),
+                    search: search_text(&manufacturer, &item.name, ""),
+                    manufacturer,
+                    name: item.name.clone(),
+                    categories: item.categories.clone(),
+                    modes: item.modes.clone(),
+                    origin: Origin::Ofl,
+                    archive: Some(archive.clone()),
+                    fixture: OnceLock::new(),
+                };
+                by_key.insert(item.key.clone(), entry);
+            }
+            ofl = Some(OflInfo {
+                source: archive.index.source.clone(),
+                date: archive.index.date.clone(),
+                fixtures: archive.index.fixtures.len(),
+                downloaded,
+            });
+        }
+
+        load_into(builtin, Origin::Folie, &mut by_key, &mut errors);
+        if let Some(user) = user {
+            load_into(user, Origin::User, &mut by_key, &mut errors);
+        }
+        let mut entries: Vec<_> = by_key.into_values().map(Arc::new).collect();
+        entries.sort_by_cached_key(|e| (e.manufacturer != GENERIC, e.manufacturer.to_lowercase(), e.name.to_lowercase()));
+        let by_key = entries.iter().enumerate().map(|(i, e)| (e.key.clone(), i)).collect();
+        (Self { entries, by_key, ofl }, errors)
+    }
+
+    /// Toutes les fiches, dans l'ordre d'affichage.
+    pub fn entries(&self) -> &[Arc<Entry>] {
+        &self.entries
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn entry(&self, key: &str) -> Option<&Arc<Entry>> {
+        self.by_key.get(key).map(|&i| &self.entries[i])
+    }
+
+    /// Rang de la fiche dans [`Self::entries`].
+    pub fn position(&self, key: &str) -> Option<usize> {
+        self.by_key.get(key).copied()
+    }
+
+    /// Rangs des fiches qui répondent à la recherche (constructeur, modèle, nombre de canaux).
+    pub fn search(&self, query: &str) -> Vec<usize> {
+        let words = search_words(query);
+        (0..self.entries.len()).filter(|&i| self.entries[i].matches(&words)).collect()
     }
 
     /// La fiche vient-elle de la bibliothèque de l'utilisateur ?
     pub fn is_user(&self, key: &str) -> bool {
-        self.user.contains(key)
+        self.entry(key).is_some_and(|e| e.origin == Origin::User)
+    }
+
+    /// Archive OFL utilisée, s'il y en a une.
+    pub fn ofl(&self) -> Option<&OflInfo> {
+        self.ofl.as_ref()
     }
 
     /// Constructeurs connus (noms affichés), pour proposer un choix à l'import.
     pub fn manufacturers(&self) -> Vec<String> {
-        let names: BTreeSet<&str> = self.fixtures.iter().map(|f| f.manufacturer.as_str()).collect();
+        let names: BTreeSet<&str> = self.entries.iter().map(|f| f.manufacturer.as_str()).collect();
         names.into_iter().map(str::to_string).collect()
     }
 
+    /// La fiche complète (lue à la première demande ; `None` si elle est illisible).
     pub fn get(&self, key: &str) -> Option<&Arc<FixtureType>> {
-        self.fixtures.iter().find(|f| f.key == key)
+        self.entry(key)?.fixture().ok()
     }
 }
 
-fn load_into(root: &Path, by_key: &mut BTreeMap<String, Arc<FixtureType>>, errors: &mut Vec<LoadError>) {
+fn load_into(root: &Path, origin: Origin, by_key: &mut BTreeMap<String, Entry>, errors: &mut Vec<LoadError>) {
     let mut fail = |path: &Path, message: String| errors.push(LoadError { path: path.to_path_buf(), message });
     let manufacturers = match std::fs::read_dir(root) {
         Ok(entries) => entries,
@@ -89,7 +275,7 @@ fn load_into(root: &Path, by_key: &mut BTreeMap<String, Arc<FixtureType>>, error
                 .and_then(|json| ofl::parse(&json, &key, &manufacturer).map_err(|e| e.to_string()));
             match result {
                 Ok(fixture) => {
-                    by_key.insert(key, Arc::new(fixture));
+                    by_key.insert(key, Entry::loaded(fixture, origin));
                 }
                 Err(message) => fail(&path, message),
             }
@@ -175,7 +361,7 @@ fn file_stem(path: &Path) -> String {
 }
 
 /// "martin" -> "Martin", "chauvet-dj" -> "Chauvet Dj".
-fn manufacturer_name(key: &str) -> String {
+pub(crate) fn manufacturer_name(key: &str) -> String {
     key.split('-')
         .map(|word| {
             let mut chars = word.chars();
@@ -196,6 +382,133 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(library.get("martin/rush-mh-6-wash").is_some());
         assert_eq!(library.get("martin/rush-mh-2-wash").unwrap().manufacturer, "Martin");
+    }
+
+    fn project_library() -> Library {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../library"));
+        let (library, errors) = Library::load_dir(root);
+        assert!(errors.is_empty(), "{errors:?}");
+        library
+    }
+
+    /// Chaque fiche de l'archive OFL livrée passe le lecteur de Folie (l'archive ne contient
+    /// que celles-là ; ce test signale un lecteur qui aurait régressé).
+    #[test]
+    fn every_bundled_ofl_fixture_loads() {
+        let library = project_library();
+        let ofl = library.ofl().expect("archive OFL livrée");
+        assert!(ofl.fixtures > 600 && !ofl.downloaded, "{ofl:?}");
+        let mut count = 0;
+        for entry in library.entries().iter().filter(|e| e.origin == Origin::Ofl) {
+            let fixture = entry.fixture().unwrap_or_else(|e| panic!("{} : {e}", entry.key));
+            let footprints: Vec<u16> = fixture.modes.iter().map(|m| m.footprint).collect();
+            let summary: Vec<u16> = entry.modes.iter().map(|m| m.channels).collect();
+            assert_eq!(footprints, summary, "{} : index à jour", entry.key);
+            count += 1;
+        }
+        assert!(count > 600);
+    }
+
+    /// Fiches de Folie prioritaires sur OFL ; « Générique » en tête de liste.
+    #[test]
+    fn folie_fixtures_win_over_ofl_and_generic_comes_first() {
+        let library = project_library();
+        let mh2 = library.entry("martin/rush-mh-2-wash").unwrap();
+        assert_eq!(mh2.origin, Origin::Folie, "la copie de Folie remplace celle d'OFL");
+        assert_eq!(library.entry("martin/mac-aura").unwrap().origin, Origin::Ofl);
+        assert_eq!(library.entries()[0].manufacturer, GENERIC);
+        assert_eq!(library.entries().iter().filter(|e| e.key == "martin/rush-mh-2-wash").count(), 1);
+        assert!(library.manufacturers().len() > 100);
+    }
+
+    #[test]
+    fn search_by_manufacturer_model_and_channels() {
+        let library = project_library();
+        let keys = |query: &str| -> Vec<String> {
+            library.search(query).into_iter().map(|i| library.entries()[i].key.clone()).collect()
+        };
+        assert!(keys("rush mh 6").contains(&"martin/rush-mh-6-wash".to_string()));
+        // Nombre de canaux : 14 canaux chez Martin, dont la MH 6.
+        let martin14 = keys("martin 14ch");
+        assert!(martin14.contains(&"martin/rush-mh-6-wash".to_string()));
+        assert!(martin14.iter().all(|k| library.entry(k).unwrap().modes.iter().any(|m| m.channels == 14)));
+        // Accents et casse ignorés ; « generic » trouve aussi les fiches génériques.
+        assert_eq!(keys("GÉNÉRIQUE rgbw")[0], "generique/led-rgbw");
+        assert!(keys("generic gradateur").contains(&"generique/gradateur-8-bits".to_string()));
+        assert_eq!(library.search("").len(), library.len());
+        assert!(keys("zzz introuvable").is_empty());
+    }
+
+    /// Fiches génériques : toutes lisibles, modes et canaux attendus.
+    #[test]
+    fn generic_fixtures() {
+        use crate::{Attribute, FeatureGroup};
+        let library = project_library();
+        let footprints = |key: &str| -> Vec<u16> {
+            library.get(key).unwrap_or_else(|| panic!("{key}")).modes.iter().map(|m| m.footprint).collect()
+        };
+        assert_eq!(footprints("generique/gradateur-8-bits"), [1]);
+        assert_eq!(footprints("generique/gradateur-16-bits"), [2]);
+        assert_eq!(footprints("generique/led-rgb"), [3, 4, 4, 5, 5]);
+        assert_eq!(footprints("generique/led-rgbw"), [4, 5, 5, 6, 6]);
+        assert_eq!(footprints("generique/led-rgba"), [4, 5, 5, 6, 6]);
+        assert_eq!(footprints("generique/led-rgbwa-uv"), [6, 7, 7, 8, 8]);
+        assert_eq!(footprints("generique/changeur-cmy"), [3, 4, 4]);
+        assert_eq!(footprints("generique/lyre-spot"), [10, 12]);
+        assert_eq!(footprints("generique/lyre-wash"), [10, 12]);
+        for entry in library.entries().iter().filter(|e| e.manufacturer == GENERIC) {
+            let fixture = entry.fixture().unwrap();
+            assert!(fixture.warnings.is_empty(), "{} : {:?}", entry.key, fixture.warnings);
+        }
+        let dimmer16 = &library.get("generique/gradateur-16-bits").unwrap().modes[0].parameters[0];
+        assert_eq!((dimmer16.attribute.clone(), dimmer16.offsets.clone()), (Attribute::Dimmer, vec![0, 1]));
+        let spot = &library.get("generique/lyre-spot").unwrap().modes[1];
+        let pan = spot.parameters.iter().find(|p| p.name == "Pan").unwrap();
+        assert_eq!((pan.offsets.clone(), pan.default), (vec![0, 1], 32_768));
+        let groups: BTreeSet<FeatureGroup> = spot.parameters.iter().map(|p| p.attribute.group()).collect();
+        assert!(groups.is_superset(&[FeatureGroup::Position, FeatureGroup::Color, FeatureGroup::Gobo].into()));
+        let uv = &library.get("generique/led-rgbwa-uv").unwrap().modes[4];
+        let names: Vec<&str> = uv.parameters.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Red", "Green", "Blue", "White", "Amber", "UV", "Dimmer", "Strobe"]);
+    }
+
+    /// Archive téléchargée par l'utilisateur : utilisée si elle est plus récente que celle
+    /// livrée, sans toucher aux fiches personnelles.
+    #[test]
+    fn newer_downloaded_archive_replaces_the_bundled_one() {
+        let builtin = scratch("archive-builtin");
+        let user = scratch("archive-user");
+        let par = std::fs::read_to_string(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../library/generique/led-rgb.json")))
+            .unwrap();
+        let files = |name: &str| {
+            vec![
+                ("manufacturers.json".to_string(), r#"{"acme": {"name": "ACME"}}"#.to_string()),
+                ("acme/par.json".to_string(), par.replacen("LED RGB", name, 1)),
+            ]
+        };
+        let (old, _) = crate::archive::pack(files("Par ancien"), "livrée", "2026-01-01").unwrap();
+        let (new, _) = crate::archive::pack(files("Par récent"), "site", "2026-06-01").unwrap();
+        std::fs::create_dir_all(&builtin).unwrap();
+        std::fs::write(builtin.join(ARCHIVE_FILE), &old).unwrap();
+        install(&user, "Maison", "Ma fiche", &par, false).unwrap();
+
+        let (library, errors) = Library::load(&builtin, Some(&user));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(library.get("acme/par").unwrap().name, "Par ancien");
+
+        crate::archive::install(&user, new).unwrap();
+        let (library, _) = Library::load(&builtin, Some(&user));
+        assert_eq!(library.get("acme/par").unwrap().name, "Par récent");
+        assert!(library.ofl().unwrap().downloaded);
+        assert!(library.is_user("maison/ma-fiche"), "fiche personnelle gardée");
+
+        // Une version plus récente de Folie livre une archive plus récente : elle l'emporte.
+        let (newest, _) = crate::archive::pack(files("Par livré"), "livrée", "2026-09-01").unwrap();
+        std::fs::write(builtin.join(ARCHIVE_FILE), &newest).unwrap();
+        let (library, _) = Library::load(&builtin, Some(&user));
+        assert_eq!(library.get("acme/par").unwrap().name, "Par livré");
+        let _ = std::fs::remove_dir_all(&builtin);
+        let _ = std::fs::remove_dir_all(&user);
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -226,7 +539,7 @@ mod tests {
         let (library, _) = Library::load(builtin, Some(&user));
         assert_eq!(library.get("starway/suprakolor-hd").unwrap().name, "SupraKolor corrigé");
         assert!(library.is_user("starway/suprakolor-hd"));
-        assert_eq!(library.fixtures.iter().filter(|f| f.key == "starway/suprakolor-hd").count(), 1);
+        assert_eq!(library.entries().iter().filter(|f| f.key == "starway/suprakolor-hd").count(), 1);
 
         // Déjà là sans « remplacer », ou fiche invalide : refusé, rien d'écrit.
         assert!(install(&user, "Starway", "suprakolor-hd", &json, false).unwrap_err().contains("existe déjà"));

@@ -14,12 +14,19 @@ Dans le cadre **Ajouter des fixtures** :
 
 | Champ | Rôle |
 |---|---|
-| **Type** | le modèle de projecteur, dans la bibliothèque |
+| **Type** | le modèle de projecteur, dans la bibliothèque ; un champ **Chercher** filtre la liste |
 | **Mode** | le mode DMX choisi sur le projecteur (nombre de canaux) ; il doit être le même que celui réglé sur l'appareil |
 | **Quantité** | combien d'appareils identiques |
 | **Fixture n°** | le numéro de la première ; les suivantes se suivent |
 | **Univers** | l'univers DMX (1 à 64) |
 | **Adresse** | l'adresse DMX de la première ; *auto* prend la première place libre |
+
+La liste **Type** compte plusieurs centaines d'appareils. Dès qu'elle s'ouvre, tapez
+quelques mots : un constructeur, un modèle, un nombre de canaux, dans n'importe quel ordre
+et sans se soucier des accents ni des majuscules. « martin 14 » montre les appareils
+Martin qui ont un mode à 14 canaux, « rgbw » les projecteurs RGBW, « 12ch » tous ceux qui
+ont un mode à 12 canaux. **Entrée** choisit le premier de la liste. À droite de chaque
+appareil, ses nombres de canaux ; au survol, ses modes et l'origine de sa fiche.
 
 Folie calcule le nombre de canaux occupés et vérifie qu'il n'y a pas de conflit (numéro
 déjà pris, adresses qui se chevauchent, dépassement des 512 canaux) : le conflit
@@ -56,11 +63,14 @@ les cellules.
 Une **fiche** décrit un modèle de projecteur : ses modes, ses canaux et ce que fait chaque
 plage de valeurs. Folie lit le format libre d'**Open Fixture Library** (OFL).
 
-Deux bibliothèques s'additionnent :
+Trois sources s'additionnent, de la moins prioritaire à la plus prioritaire :
 
-- **les fiches livrées** avec Folie (dossier `library`) : quelques appareils essayés sur
-  matériel (Martin Rush MH 2 et MH 6 Wash, Robe LEDBeam 350, Starway SupraKolor HD et
-  ServoColor 4K, Showtec Sunstrip) ;
+- **Open Fixture Library**, livrée en entier avec Folie : 651 appareils de plus de cent
+  constructeurs, dans leur version du 26 novembre 2026 ;
+- **les fiches de Folie** : les **fiches génériques** (ci-dessous) et quelques appareils
+  essayés sur matériel (Martin Rush MH 2 et MH 6 Wash, Robe LEDBeam 350, Starway
+  SupraKolor HD et ServoColor 4K, Showtec Sunstrip). Elles remplacent la fiche OFL du même
+  appareil ;
 - **votre bibliothèque personnelle**, dans le dossier de données de Folie
   (`library/` à côté des réglages). Vos fiches portent la mention *(ma fiche)* dans le
   Patch.
@@ -68,9 +78,33 @@ Deux bibliothèques s'additionnent :
 Une fiche personnelle qui porte la même clé qu'une fiche livrée la **remplace** : c'est
 ainsi qu'on corrige une fiche.
 
-> Il n'y a pas de fiche « gradateur » livrée pour l'instant. Pour des trads, créez-la une
-> fois pour toutes dans l'éditeur de fiches (un canal, de type Intensité) : c'est ce
-> qu'a fait le show de démonstration de ce manuel.
+Sous le formulaire d'ajout, Folie indique le nombre de fiches et la date de la copie
+d'OFL utilisée.
+
+### Les fiches génériques
+
+Le constructeur **Générique**, en tête de liste, regroupe des fiches écrites pour Folie,
+utiles quand un appareil n'est pas dans la bibliothèque, ou pour patcher vite :
+
+| Fiche | Modes |
+|---|---|
+| Gradateur 8 bits | 1 canal : intensité (trads, halogènes, rubans blancs) |
+| Gradateur 16 bits | 2 canaux : intensité et intensité fine |
+| LED RGB, RGBW, RGBA, RGBWA+UV | couleurs seules ; Dimmer + couleurs ; couleurs + Dimmer ; Dimmer + couleurs + Strobe ; couleurs + Dimmer + Strobe |
+| Changeur CMY | CMY ; Dimmer CMY ; CMY Dimmer |
+| Lyre spot | 10 canaux (8 bits) ou 12 (pan et tilt en 16 bits) : pan, tilt, vitesse, dimmer, shutter, roue de couleurs, gobos, rotation, prisme, focus |
+| Lyre wash | 10 canaux (8 bits) ou 12 (16 bits) : pan, tilt, vitesse, dimmer, shutter, RGBW, zoom |
+
+Choisissez le mode dont l'ordre des canaux est celui du manuel de l'appareil. Si aucun ne
+convient, faites-en une copie dans l'éditeur de fiches et réordonnez les canaux.
+
+### Mettre à jour la bibliothèque
+
+**Patch → Mettre à jour la bibliothèque** télécharge la dernière version d'Open Fixture
+Library (quelques Mo) depuis <https://open-fixture-library.org>, la fait passer par le
+lecteur de Folie et la range dans votre bibliothèque personnelle. Vos fiches importées ou
+modifiées ne sont pas touchées et restent prioritaires. Si une version plus récente de
+Folie livre une copie d'OFL plus récente que la vôtre, c'est elle qui sert.
 
 Les fiches utilisées sont **embarquées dans le show** : un show s'ouvre sur une autre
 machine même si sa bibliothèque ne les a pas.
@@ -90,7 +124,11 @@ dans votre bibliothèque. Il faut une connexion Internet.
 - une fiche **GDTF** (`.gdtf`), le format proposé par beaucoup de fabricants. Elle est
   convertie : modes, canaux fins (16 bits), valeurs par défaut, plages nommées, roues de
   couleurs et de gobos, cellules répétées. Ce que Folie ne sait pas encore traduire est
-  signalé.
+  signalé ;
+- une fiche **QLC+** (`.qxf`), le format de Q Light Controller Plus. Elle est convertie :
+  modes, canaux fins, plages et leurs fonctions (shutter, couleurs des macros, gobos…).
+  Les cellules (`Head`) ne sont pas reprises : chaque canal reste un paramètre de la
+  fixture.
 
 Une boîte de dialogue montre la fiche et demande le **constructeur** et le **modèle**
 sous lesquels la ranger.

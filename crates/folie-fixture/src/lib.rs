@@ -5,13 +5,15 @@
 //! que l'octet de poids fort. On peut ainsi passer d'un modèle 8 bits à un
 //! modèle 16 bits sans toucher au show.
 
+pub mod archive;
 pub mod edit;
 pub mod gdtf;
 pub mod library;
 pub mod model;
 pub mod ofl;
 pub mod patch;
+pub mod qxf;
 
-pub use library::Library;
+pub use library::{Entry, Library, Origin};
 pub use model::{Attribute, Capability, CapabilityKind, FeatureGroup, FixtureType, Mode, Parameter};
 pub use patch::{FixtureId, ParamKey, Patch, PatchError, PatchedFixture, Target};

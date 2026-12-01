@@ -9,7 +9,7 @@ use folie_fixture::edit::{CAPABILITY_TYPES, ChannelDoc, EMITTER_COLORS, FixtureD
 use folie_fixture::library::{self, slug};
 use folie_fixture::{Library, ofl};
 
-use crate::theme;
+use crate::{library_ui, theme};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -70,7 +70,8 @@ impl Session {
 pub struct FixtureEditor {
     pub session: Option<Session>,
     /// Fiche choisie dans la liste d'ouverture.
-    pick: usize,
+    /// Clé de la fiche choisie dans la liste.
+    pick: String,
 }
 
 impl FixtureEditor {
@@ -182,22 +183,16 @@ impl FixtureEditor {
         ui.heading("Éditeur de fiches");
         ui.label(RichText::new("Modifier une fiche de la bibliothèque, ou en créer une.").color(theme::MUTED));
         ui.add_space(8.0);
-        if !library.fixtures.is_empty() {
-            self.pick = self.pick.min(library.fixtures.len() - 1);
+        if let Some(first) = library.entries().first() {
+            if library.entry(&self.pick).is_none() {
+                self.pick = first.key.clone();
+            }
             ui.horizontal(|ui| {
                 let label = ui.label("Fiche");
-                egui::ComboBox::from_id_salt("editor_pick")
-                    .width(320.0)
-                    .selected_text(library.fixtures[self.pick].display_name())
-                    .show_ui(ui, |ui| {
-                        for (i, f) in library.fixtures.iter().enumerate() {
-                            ui.selectable_value(&mut self.pick, i, f.display_name());
-                        }
-                    })
-                    .response
-                    .labelled_by(label.id);
+                let (response, _) = library_ui::type_picker(ui, "editor_pick", library, &mut self.pick, 320.0);
+                response.labelled_by(label.id);
                 if ui.button("Modifier").clicked() {
-                    let key = library.fixtures[self.pick].key.clone();
+                    let key = self.pick.clone();
                     let _ = self.open(library, &key);
                 }
             });

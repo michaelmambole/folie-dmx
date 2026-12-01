@@ -1647,6 +1647,7 @@ dependencies = [
  "tempfile",
  "tungstenite 0.28.0",
  "ureq",
+ "zip",
 ]
 
 [[package]]

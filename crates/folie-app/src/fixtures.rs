@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, Color32, Rect, RichText, Sense, pos2, vec2};
 use folie_control::{Console, SelectMode};
 use folie_engine::Snapshot;
+use folie_fixture::archive;
 use folie_fixture::{
     Capability, CapabilityKind, FeatureGroup, FixtureId, Library, ParamKey, Parameter, Patch,
     PatchedFixture, Target,
@@ -16,10 +18,13 @@ use crate::ofl_online::{self, OflSite, OnlineSearch, SearchOutcome};
 use crate::theme::{self, Source};
 
 const NAME_WIDTH: f32 = 140.0;
+/// Type proposé à l'ouverture du Patch.
+const DEFAULT_TYPE: &str = "generique/gradateur-8-bits";
 const MENU_WIDTH: f32 = 210.0;
 
 pub(crate) struct AddForm {
-    pub(crate) fixture_type: usize,
+    /// Clé de la fiche choisie ; vide ou inconnue : la première de la bibliothèque.
+    pub(crate) fixture_type: String,
     mode: usize,
     pub(crate) quantity: u32,
     pub(crate) first_id: u32,
@@ -50,6 +55,10 @@ pub struct FixturesView {
     pub(crate) ofl_source: Arc<dyn ofl_online::Source>,
     /// Ouvrir l'éditeur de fiches : sur une fiche (sa clé), ou sur une fiche nouvelle.
     edit_request: Option<Option<String>>,
+    /// Téléchargement d'Open Fixture Library en cours.
+    pub(crate) library_update: Option<Receiver<Result<archive::Report, String>>>,
+    /// La bibliothèque a changé sur le disque : à relire.
+    reload_library: bool,
 }
 
 impl FixturesView {
@@ -57,7 +66,7 @@ impl FixturesView {
         Self {
             last_clicked: None,
             form: AddForm {
-                fixture_type: 0,
+                fixture_type: String::new(),
                 mode: 0,
                 quantity: 1,
                 first_id: 1,
@@ -74,6 +83,8 @@ impl FixturesView {
             online: None,
             ofl_source: Arc::new(OflSite::new()),
             edit_request: None,
+            library_update: None,
+            reload_library: false,
         }
     }
 
@@ -135,7 +146,7 @@ impl FixturesView {
                     }
                     let import = ui
                         .add_enabled(user_dir.is_some(), egui::Button::new("Importer un fichier…"))
-                        .on_hover_text("Ajoute une fiche Open Fixture Library (.json) ou GDTF (.gdtf) à votre bibliothèque")
+                        .on_hover_text("Ajoute une fiche Open Fixture Library (.json), GDTF (.gdtf) ou QLC+ (.qxf) à votre bibliothèque")
                         .on_disabled_hover_text(unavailable);
                     if import.clicked()
                         && let Some(path) = library_ui::pick_file()
@@ -143,8 +154,9 @@ impl FixturesView {
                         self.begin_import(&path, library);
                     }
                 });
+                self.library_row(ui, library, user_dir);
                 ui.horizontal(|ui| {
-                    let current = library.fixtures.get(self.form.fixture_type).map(|f| f.key.clone());
+                    let current = library.entry(&self.form.fixture_type).map(|f| f.key.clone());
                     let edit = ui
                         .add_enabled(current.is_some(), egui::Button::new("Modifier la fiche…"))
                         .on_hover_text("Ouvre la fiche du type choisi dans l'éditeur de fiches");
@@ -237,14 +249,77 @@ impl FixturesView {
         self.imported.take()
     }
 
+    /// La bibliothèque est à relire (mise à jour d'OFL terminée), une seule fois.
+    pub fn take_reload_library(&mut self) -> bool {
+        std::mem::take(&mut self.reload_library)
+    }
+
+    /// Taille de la bibliothèque et mise à jour d'Open Fixture Library.
+    fn library_row(&mut self, ui: &mut egui::Ui, library: &Library, user_dir: Option<&Path>) {
+        if let Some(rx) = &self.library_update {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.library_update = None;
+                    self.message = Some(match result {
+                        Ok(report) => {
+                            self.reload_library = true;
+                            let skipped = match report.failed.len() {
+                                0 => String::new(),
+                                1 => " (1 illisible pour Folie, écartée)".into(),
+                                n => format!(" ({n} illisibles pour Folie, écartées)"),
+                            };
+                            let plural = if report.included > 1 { "s" } else { "" };
+                            (true, format!("Open Fixture Library à jour : {} fiche{plural}{skipped}", report.included))
+                        }
+                        Err(e) => (false, format!("Mise à jour impossible : {e}")),
+                    });
+                }
+                Err(TryRecvError::Empty) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
+                Err(TryRecvError::Disconnected) => {
+                    self.library_update = None;
+                    self.message = Some((false, "Mise à jour interrompue".into()));
+                }
+            }
+        }
+        ui.horizontal(|ui| {
+            let busy = self.library_update.is_some();
+            let help = "Télécharge la dernière version d'Open Fixture Library (quelques Mo) dans votre \
+                        bibliothèque. Vos fiches importées ou modifiées restent prioritaires.";
+            let button = ui
+                .add_enabled(user_dir.is_some() && !busy, egui::Button::new("Mettre à jour la bibliothèque"))
+                .on_hover_text(help)
+                .on_disabled_hover_text(if busy { "Téléchargement en cours" } else { "Bibliothèque personnelle indisponible" });
+            if button.clicked()
+                && let Some(dir) = user_dir
+            {
+                let (tx, rx) = channel();
+                let (source, dir, ctx) = (self.ofl_source.clone(), dir.to_path_buf(), ui.ctx().clone());
+                let date = jiff::Zoned::now().date().to_string();
+                std::thread::spawn(move || {
+                    let _ = tx.send(ofl_online::update_library(source.as_ref(), &dir, &date));
+                    ctx.request_repaint();
+                });
+                self.library_update = Some(rx);
+            }
+            if busy {
+                ui.spinner();
+                ui.label(RichText::new("Téléchargement d'Open Fixture Library…").size(11.5).color(theme::MUTED));
+            } else {
+                let ofl = library.ofl().map(|o| format!(", dont {} d'Open Fixture Library du {}", o.fixtures, french_date(&o.date)));
+                let text = format!("{} fiches{}", library.len(), ofl.unwrap_or_default());
+                ui.label(RichText::new(text).size(11.5).color(theme::MUTED));
+            }
+        });
+    }
+
     /// Demande d'ouverture de l'éditeur de fiches, une seule fois.
     pub fn take_edit_request(&mut self) -> Option<Option<String>> {
         self.edit_request.take()
     }
 
     pub fn select_type(&mut self, library: &Library, key: &str) {
-        if let Some(index) = library.fixtures.iter().position(|f| f.key == key) {
-            self.form.fixture_type = index;
+        if library.entry(key).is_some() {
+            self.form.fixture_type = key.to_string();
             self.form.mode = 0;
             self.form_open = true;
         }
@@ -260,13 +335,27 @@ impl FixturesView {
 
     /// Renvoie les numéros des fixtures ajoutées, le cas échéant.
     fn add_form(&mut self, ui: &mut egui::Ui, library: &Library, patch: &mut Patch) -> Option<Vec<FixtureId>> {
-        if library.fixtures.is_empty() {
+        let Some(first) = library.entries().first() else {
             ui.label("Bibliothèque vide.");
             return None;
-        }
+        };
         let form = &mut self.form;
-        form.fixture_type = form.fixture_type.min(library.fixtures.len() - 1);
-        let fixture_type = library.fixtures[form.fixture_type].clone();
+        if library.entry(&form.fixture_type).is_none() {
+            // Par défaut, le plus simple des appareils : un gradateur.
+            let dimmer = library.entry(DEFAULT_TYPE).unwrap_or(first);
+            form.fixture_type = dimmer.key.clone();
+            form.mode = 0;
+        }
+        let fixture_type = match library.entry(&form.fixture_type).map(|e| e.fixture()) {
+            Some(Ok(t)) => t.clone(),
+            Some(Err(e)) => {
+                ui.colored_label(theme::DANGER, format!("Fiche illisible : {e}"));
+                let width = (ui.available_width() - 80.0).clamp(200.0, 420.0);
+                library_ui::type_picker(ui, "add_type", library, &mut form.fixture_type, width);
+                return None;
+            }
+            None => return None,
+        };
         form.mode = form.mode.min(fixture_type.modes.len() - 1);
 
         if !fixture_type.warnings.is_empty() {
@@ -276,18 +365,12 @@ impl FixturesView {
         let combo_width = (ui.available_width() - 80.0).clamp(200.0, 420.0);
         egui::Grid::new("add_form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             let label = ui.label(RichText::new("Type").color(theme::MUTED));
-            egui::ComboBox::from_id_salt("add_type")
-                .width(combo_width)
-                .selected_text(type_label(library, &fixture_type))
-                .show_ui(ui, |ui| {
-                    for (i, t) in library.fixtures.iter().enumerate() {
-                        if ui.selectable_value(&mut form.fixture_type, i, type_label(library, t)).changed() {
-                            form.mode = 0;
-                        }
-                    }
-                })
-                .response
-                .labelled_by(label.id);
+            let (response, changed) =
+                library_ui::type_picker(ui, "add_type", library, &mut form.fixture_type, combo_width);
+            response.labelled_by(label.id);
+            if changed {
+                form.mode = 0;
+            }
             ui.end_row();
 
             let label = ui.label(RichText::new("Mode").color(theme::MUTED));
@@ -1058,11 +1141,10 @@ fn swatch(ui: &mut egui::Ui, [r, g, b]: [u8; 3]) {
     ui.painter().rect_filled(rect, 3.0, Color32::from_rgb(r, g, b));
 }
 
-/// Nom d'un type dans la liste, avec la mention des fiches de l'utilisateur.
-fn type_label(library: &Library, fixture: &folie_fixture::FixtureType) -> String {
-    if library.is_user(&fixture.key) {
-        format!("{} (ma fiche)", fixture.display_name())
-    } else {
-        fixture.display_name()
+/// « 2026-11-26 » -> « 26/11/2026 ».
+fn french_date(date: &str) -> String {
+    match date.split('-').collect::<Vec<_>>()[..] {
+        [y, m, d] => format!("{d}/{m}/{y}"),
+        _ => date.to_string(),
     }
 }

@@ -1000,9 +1000,7 @@ mod tests {
         let mut harness = harness(Storage::disabled());
 
         // Type : la bibliothèque est triée, la MH 2 vient en premier.
-        harness.get_by_role_and_label(Role::ComboBox, "Type").click();
-        harness.run_steps(2);
-        harness.get_by_label("Martin Rush MH 6 Wash").click();
+        choose_type(&mut harness, "Martin Rush MH 6 Wash");
         harness.state_mut().fixtures_view.form.quantity = 4;
         harness.run_steps(2);
         harness.get_by_label("Patcher").click();
@@ -1100,9 +1098,7 @@ mod tests {
     fn sunstrip_sub_fixtures() {
         let mut harness = harness(Storage::disabled());
 
-        harness.get_by_role_and_label(Role::ComboBox, "Type").click();
-        harness.run_steps(2);
-        harness.get_by_label("Showtec Sunstrip Active MKII").click();
+        choose_type(&mut harness, "Showtec Sunstrip Active MKII");
         harness.run_steps(2);
         harness.get_by_role_and_label(Role::ComboBox, "Mode").click();
         harness.run_steps(2);
@@ -1153,9 +1149,7 @@ mod tests {
 
     /// Patche des Sunstrip en mode Individual (10 cellules) à partir du numéro donné.
     fn patch_sunstrips(harness: &mut Harness<'_, FolieApp>, quantity: u32, first_id: u32) {
-        harness.get_by_role_and_label(Role::ComboBox, "Type").click();
-        harness.run_steps(2);
-        harness.get_by_label("Showtec Sunstrip Active MKII").click();
+        choose_type(harness, "Showtec Sunstrip Active MKII");
         harness.run_steps(2);
         harness.get_by_role_and_label(Role::ComboBox, "Mode").click();
         harness.run_steps(2);
@@ -1483,10 +1477,18 @@ mod tests {
     }
 
     /// Patche `quantity` fixtures du type donné par le formulaire, mode par défaut.
-    fn patch_with_form(harness: &mut Harness<'_, FolieApp>, fixture_type: &str, quantity: u32) {
+    /// Choisit un type dans la liste du Patch : on cherche son nom, puis on clique dessus.
+    fn choose_type(harness: &mut Harness<'_, FolieApp>, label: &str) {
         harness.get_by_role_and_label(Role::ComboBox, "Type").click();
         harness.run_steps(2);
-        harness.get_by_label(fixture_type).click();
+        harness.get_by_role_and_label(Role::TextInput, "Chercher").type_text(label);
+        harness.run_steps(2);
+        harness.get_by_label(label).click();
+        harness.run_steps(1);
+    }
+
+    fn patch_with_form(harness: &mut Harness<'_, FolieApp>, fixture_type: &str, quantity: u32) {
+        choose_type(harness, fixture_type);
         harness.state_mut().fixtures_view.form.quantity = quantity;
         harness.run_steps(2);
         harness.get_by_label("Patcher").click();
@@ -1571,7 +1573,7 @@ mod tests {
         assert!(app.library.is_user("robe/robin-ledbeam-350"));
         harness.get_by_label("Fiche robe/robin-ledbeam-350 rangée dans votre bibliothèque");
         // Elle est le type proposé pour patcher.
-        assert_eq!(app.library.fixtures[app.fixtures_view.form.fixture_type].key, "robe/robin-ledbeam-350");
+        assert_eq!(app.fixtures_view.form.fixture_type, "robe/robin-ledbeam-350");
     }
 
     /// Un faux site OFL : une fiche, son constructeur.
@@ -1589,6 +1591,66 @@ mod tests {
         }
         fn manufacturers(&self) -> Result<std::collections::BTreeMap<String, String>, String> {
             Ok([("starway".to_string(), "Starway".to_string())].into())
+        }
+        /// Une copie d'OFL réduite à deux fiches, dont une que Folie ne sait pas lire.
+        fn download_all(&self) -> Result<Vec<u8>, String> {
+            use std::io::Write;
+            let builtin = concat!(env!("CARGO_MANIFEST_DIR"), "/../../library/generique/led-rgb.json");
+            let par = std::fs::read_to_string(builtin).unwrap().replacen("LED RGB", "Par Essai", 1);
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default();
+            for (name, text) in [
+                ("manufacturers.json", r#"{"acme": {"name": "ACME"}}"#.to_string()),
+                ("acme/par-essai.json", par),
+                ("acme/cassee.json", r#"{"name": "Cassée", "modes": []}"#.to_string()),
+            ] {
+                zip.start_file(name, options).unwrap();
+                zip.write_all(text.as_bytes()).unwrap();
+            }
+            Ok(zip.finish().unwrap().into_inner())
+        }
+    }
+
+    /// Patch : recherche d'un type dans la bibliothèque (constructeur, nombre de canaux),
+    /// puis mise à jour d'Open Fixture Library depuis le (faux) site.
+    #[test]
+    fn patch_type_search_and_library_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("donnees");
+        let mut harness = harness(Storage::at(&data));
+        harness.state_mut().fixtures_view.ofl_source = std::sync::Arc::new(FakeOfl);
+        harness.get_by_label_contains("d'Open Fixture Library du 26/11/2026");
+
+        harness.get_by_role_and_label(Role::ComboBox, "Type").click();
+        harness.run_steps(2);
+        let all = format!("{} fiches", harness.state().library.len());
+        harness.get_by_label(&all); // tout est listé avant de chercher
+        harness.get_by_role_and_label(Role::TextInput, "Chercher").type_text("martin 14");
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Martin MAC Aura").is_some(), "14 canaux en mode Standard");
+        assert!(harness.query_by_label("Martin MAC Viper Wash (DX)").is_none(), "pas de mode à 14 canaux");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let image = harness.render().expect("rendu");
+            let window = image::imageops::crop_imm(&image, 990, 20, 720, 640).to_image();
+            window.save(std::path::Path::new(&dir).join("patch-type-search.png")).expect("écriture de l'image");
+        }
+        harness.get_by_label("Martin Rush MH 6 Wash").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().fixtures_view.form.fixture_type, "martin/rush-mh-6-wash");
+
+        harness.get_by_label("Mettre à jour la bibliothèque").click();
+        until(&mut harness, |app| app.library.entry("acme/par-essai").is_some());
+        harness.run_steps(2);
+        harness.get_by_label("Open Fixture Library à jour : 1 fiche (1 illisible pour Folie, écartée)");
+        let library = &harness.state().library;
+        assert!(data.join("library/ofl.zip").is_file());
+        assert!(library.ofl().unwrap().downloaded);
+        assert_eq!(library.entry("acme/par-essai").unwrap().manufacturer, "ACME");
+        assert!(library.entry("martin/rush-mh-6-wash").is_some(), "fiches de Folie gardées");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let image = harness.render().expect("rendu");
+            let window = image::imageops::crop_imm(&image, 990, 20, 720, 400).to_image();
+            window.save(std::path::Path::new(&dir).join("patch-library-update.png")).expect("écriture de l'image");
         }
     }
 
@@ -1627,6 +1689,32 @@ mod tests {
         assert!(data.join("library/blenderdmx/rysyparled.json").exists(), "rangée au format OFL");
     }
 
+    /// Une fiche QLC+ : convertie, constructeur repris de la fiche, rangée au format OFL.
+    #[test]
+    fn import_a_qlcplus_fixture() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("donnees");
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../folie-fixture/testdata/qxf/Eurolite-THA-100F-COB.qxf");
+        let mut harness = harness(Storage::at(&data));
+        {
+            let app = harness.state_mut();
+            let library = app.library.clone();
+            app.fixtures_view.begin_import(std::path::Path::new(file), &library);
+        }
+        harness.run_steps(3);
+        harness.get_by_label("Convertie depuis QLC+");
+        harness.get_by_label("3-Channel : 3 canaux");
+        harness.get_by_label("Rangée sous eurolite/tha-100f-cob");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            harness.render().expect("rendu").save(std::path::Path::new(&dir).join("import-qxf.png")).unwrap();
+        }
+        harness.get_by_label("Importer").click();
+        harness.run_steps(3);
+        let fixture = harness.state().library.get("eurolite/tha-100f-cob").unwrap();
+        assert_eq!(fixture.manufacturer, "Eurolite");
+        assert!(data.join("library/eurolite/tha-100f-cob.json").exists(), "rangée au format OFL");
+    }
+
     /// Fiche livrée modifiée dans l'éditeur : un canal renommé, enregistrée comme fiche à soi
     /// qui remplace l'originale, et le mode suit le nouveau nom.
     #[test]
@@ -1634,9 +1722,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("donnees");
         let mut harness = harness(Storage::at(&data));
-        harness.get_by_role_and_label(Role::ComboBox, "Type").click();
-        harness.run_steps(2);
-        harness.get_by_label("Starway SupraKolor HD").click();
+        choose_type(&mut harness, "Starway SupraKolor HD");
         harness.run_steps(2);
         harness.get_by_label("Modifier la fiche…").click();
         harness.run_steps(3);
@@ -4660,9 +4746,7 @@ mod tests {
             preset_family: None,
         });
         let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2500.0, 1000.0));
-        harness.get_by_role_and_label(Role::ComboBox, "Type").click();
-        harness.run_steps(2);
-        harness.get_by_label("Showtec Sunstrip Active MKII").click();
+        choose_type(&mut harness, "Showtec Sunstrip Active MKII");
         harness.run_steps(2);
         harness.get_by_role_and_label(Role::ComboBox, "Mode").click();
         harness.run_steps(2);

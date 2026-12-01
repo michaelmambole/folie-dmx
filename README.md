@@ -90,8 +90,8 @@ enchaînements, marqueurs qui lancent des cues, pré-écoute au casque.
 </td>
 <td valign="top">
 <img src="docs/manuel/captures/patch.png" alt="Patch">
-<b>Patch et fiches.</b> Bibliothèque Open Fixture Library, recherche en ligne, import GDTF,
-éditeur de fiches.
+<b>Patch et fiches.</b> Toute la bibliothèque Open Fixture Library livrée, fiches génériques,
+recherche par constructeur, modèle ou canaux, import GDTF et QLC+, éditeur de fiches.
 </td>
 </tr>
 </table>
@@ -195,13 +195,20 @@ un autre port (8001 par exemple), sinon l'un des deux ne démarre pas.
 
 ## Bibliothèque de fiches
 
-Les fiches livrées sont dans `library/` (format Open Fixture Library). Les vôtres vont
-dans la bibliothèque personnelle, à côté des réglages (`library/` du dossier
-Folie-DMX). Dans le Patch : **Rechercher en ligne…** trouve un appareil dans
-[Open Fixture Library](https://open-fixture-library.org) et importe sa fiche ;
-**Importer un fichier…** range une fiche OFL (`.json`) ou GDTF (`.gdtf`, convertie en
-OFL : modes, canaux fins, plages, roues, cellules répétées). Une fiche
-personnelle de même nom qu'une fiche livrée la remplace : c'est ainsi qu'on la corrige.
+Folie est livré avec **toute la bibliothèque [Open Fixture Library](https://open-fixture-library.org)**
+(651 appareils, `library/ofl.zip`) et des **fiches génériques** (gradateurs 8 et 16 bits,
+LED RGB, RGBW, RGBA, RGBWA+UV avec ou sans dimmer et strobe, CMY, lyres spot et wash),
+rangées sous le constructeur « Générique », en tête de liste. Dans le Patch, la liste
+**Type** se filtre en tapant un constructeur, un modèle ou un nombre de canaux
+(« martin 14 », « rgbw », « 12ch »). **Mettre à jour la bibliothèque** télécharge la
+dernière version d'OFL dans la bibliothèque personnelle, sans toucher à vos fiches.
+
+Les vôtres vont dans la bibliothèque personnelle, à côté des réglages (`library/` du
+dossier Folie-DMX). **Rechercher en ligne…** trouve un appareil dans OFL et importe sa
+fiche ; **Importer un fichier…** range une fiche OFL (`.json`), GDTF (`.gdtf`) ou QLC+
+(`.qxf`), convertie en OFL au passage. Une fiche personnelle de même nom qu'une fiche
+livrée la remplace : c'est ainsi qu'on la corrige. Détails dans
+[library/README.md](library/README.md).
 
 **Patch → Modifier la fiche… / Nouvelle fiche…** ouvrent l'éditeur de fiches (aussi dans
 le menu Fenêtres) : canaux (nom, 8/16 bits, valeur par défaut, plages typées : couleur
@@ -338,4 +345,4 @@ Voir [ROADMAP.md](ROADMAP.md) pour la suite.
 
 Folie-DMX est un logiciel libre, sous licence [GNU GPL v3](LICENSE) ou ultérieure.
 Les polices embarquées (Inter, JetBrains Mono) sont sous licence SIL OFL ; les fiches de
-projecteurs de `library/` viennent en partie d'Open Fixture Library (MIT, voir `library/README.md`).
+projecteurs de `library/` viennent en grande partie d'Open Fixture Library (MIT, voir `library/README.md`).

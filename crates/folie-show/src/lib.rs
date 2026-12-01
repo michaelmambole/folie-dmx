@@ -582,7 +582,8 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
     let mut patch = Patch::default();
     for entry in file.patch {
         let what = format!("Fixture {} ({})", entry.id, entry.name);
-        let Some(fixture_type) = types.get(&entry.fixture_type) else {
+        // Un show écrit à la main peut omettre les fiches : la bibliothèque complète.
+        let Some(fixture_type) = types.get(&entry.fixture_type).or_else(|| library.get(&entry.fixture_type)) else {
             warnings.push(format!("{what} : fiche « {} » introuvable", entry.fixture_type));
             continue;
         };
@@ -846,10 +847,6 @@ fn resolve_types(
             }
         };
         types.insert(key.clone(), fixture_type);
-    }
-    // Un show écrit à la main peut omettre les fiches : on complète avec la bibliothèque.
-    for t in &library.fixtures {
-        types.entry(t.key.clone()).or_insert_with(|| t.clone());
     }
     types
 }

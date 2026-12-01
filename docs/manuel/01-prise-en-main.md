@@ -223,7 +223,9 @@ Cet exemple allume quatre projecteurs, enregistre deux cues et les joue. Il supp
 projecteur traditionnel sur gradateur ; adaptez le type à votre matériel.
 
 1. **Patcher.** Ouvrez le Patch (Cmd 1 sur Mac, Ctrl 1 sous Windows et Linux). Dans *Ajouter des fixtures*, choisissez le
-   **Type** et le **Mode** du projecteur, la **Quantité** (4), le premier **numéro** de
+   **Type** (pour des trads : *Générique Gradateur 8 bits*, proposé d'office ; sinon
+   tapez le nom de l'appareil dans le champ de recherche de la liste) et le **Mode** du
+   projecteur, la **Quantité** (4), le premier **numéro** de
    fixture (1) et l'**adresse** DMX (laissez *auto* pour la première adresse libre), puis
    **Patcher**. Les quatre fixtures sont créées et sélectionnées.
 2. **Régler.** Tapez `Fixture 1 Thru 4 At 50` puis Entrée : les quatre projecteurs

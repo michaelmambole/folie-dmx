@@ -1,0 +1,72 @@
+{
+  "$schema": "https://raw.githubusercontent.com/OpenLightingProject/open-fixture-library/master/schemas/fixture.json",
+  "name": "Changeur CMY",
+  "shortName": "CMY",
+  "categories": [
+    "Color Changer"
+  ],
+  "meta": {
+    "authors": [
+      "Folie-DMX"
+    ],
+    "createDate": "2026-12-01",
+    "lastModifyDate": "2026-12-01"
+  },
+  "comment": "Mélange soustractif cyan, magenta, jaune (drapeaux dichroïques).",
+  "availableChannels": {
+    "Dimmer": {
+      "capability": {
+        "type": "Intensity"
+      }
+    },
+    "Cyan": {
+      "capability": {
+        "type": "ColorIntensity",
+        "color": "Cyan"
+      }
+    },
+    "Magenta": {
+      "capability": {
+        "type": "ColorIntensity",
+        "color": "Magenta"
+      }
+    },
+    "Yellow": {
+      "capability": {
+        "type": "ColorIntensity",
+        "color": "Yellow"
+      }
+    }
+  },
+  "modes": [
+    {
+      "name": "3 canaux : CMY",
+      "shortName": "3ch CMY",
+      "channels": [
+        "Cyan",
+        "Magenta",
+        "Yellow"
+      ]
+    },
+    {
+      "name": "4 canaux : Dimmer CMY",
+      "shortName": "4ch Dimmer CMY",
+      "channels": [
+        "Dimmer",
+        "Cyan",
+        "Magenta",
+        "Yellow"
+      ]
+    },
+    {
+      "name": "4 canaux : CMY Dimmer",
+      "shortName": "4ch CMY Dimmer",
+      "channels": [
+        "Cyan",
+        "Magenta",
+        "Yellow",
+        "Dimmer"
+      ]
+    }
+  ]
+}

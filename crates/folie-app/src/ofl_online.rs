@@ -27,6 +27,8 @@ pub trait Source: Send + Sync {
     fn fixture(&self, key: &str) -> Result<String, String>;
     /// Constructeurs : clé -> nom affiché.
     fn manufacturers(&self) -> Result<BTreeMap<String, String>, String>;
+    /// Toute la bibliothèque, en zip (`download.ofl`).
+    fn download_all(&self) -> Result<Vec<u8>, String>;
 }
 
 /// Le site open-fixture-library.org (son API publique de recherche).
@@ -91,6 +93,33 @@ impl Source for OflSite {
             .filter_map(|(key, value)| Some((key, value.get("name")?.as_str()?.to_string())))
             .collect())
     }
+
+    fn download_all(&self) -> Result<Vec<u8>, String> {
+        let config = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(120))).build();
+        let agent: ureq::Agent = config.into();
+        agent
+            .get(format!("{SITE}/download.ofl"))
+            .call()
+            .map_err(describe)?
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(describe)
+    }
+}
+
+/// Télécharge toute la bibliothèque OFL, la fait passer par le lecteur de Folie et la range
+/// dans la bibliothèque de l'utilisateur. Rend le bilan.
+pub fn update_library(
+    source: &dyn Source,
+    user_dir: &std::path::Path,
+    date: &str,
+) -> Result<folie_fixture::archive::Report, String> {
+    let bytes = source.download_all()?;
+    let (packed, report) = folie_fixture::archive::pack_zip(&bytes, "open-fixture-library.org", date)?;
+    folie_fixture::archive::install(user_dir, packed)?;
+    Ok(report)
 }
 
 enum Reply {

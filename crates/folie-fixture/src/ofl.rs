@@ -1,8 +1,9 @@
 //! Import du format Open Fixture Library.
 //!
 //! Référence : <https://github.com/OpenLightingProject/open-fixture-library/blob/master/docs/fixture-format.md>.
-//! Les matrices (appareils multi-instance) sont gérées en une dimension.
-//! Un mode qui utilise une fonction non gérée (matrice 2D, canaux commutés…)
+//! Les matrices (appareils multi-instance) sont mises à plat : une cellule par tête,
+//! dans l'ordre des canaux. Les canaux commutés prennent la fonction active à la valeur
+//! par défaut du canal qui les commande. Un mode qui utilise une fonction non gérée
 //! est écarté avec un avertissement ; les autres modes restent utilisables.
 
 use std::collections::{BTreeMap, HashMap};
@@ -41,7 +42,29 @@ struct OflFixture {
     #[serde(default)]
     template_channels: BTreeMap<String, OflChannel>,
     matrix: Option<OflMatrix>,
+    /// Roues (couleurs, gobos…) : leurs emplacements nomment les plages `WheelSlot`.
+    #[serde(default)]
+    wheels: BTreeMap<String, OflWheel>,
     modes: Vec<OflMode>,
+}
+
+#[derive(Deserialize)]
+struct OflWheel {
+    #[serde(default)]
+    slots: Vec<OflSlot>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OflSlot {
+    #[serde(rename = "type")]
+    kind: String,
+    name: Option<String>,
+    #[serde(default)]
+    colors: Vec<String>,
+    color_temperature: Option<String>,
+    /// Image du gobo : « gobos/rays », ou l'objet de la ressource dans une fiche exportée.
+    resource: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -50,8 +73,33 @@ struct OflMatrix {
     pixel_count: Option<[u32; 3]>,
     /// Clés par plan Z, ligne Y, colonne X ; `null` = pas de cellule.
     pixel_keys: Option<Vec<Vec<Vec<Option<String>>>>>,
+    /// Dans l'ordre du fichier : c'est l'ordre des canaux pour `eachPixelGroup`.
     #[serde(default)]
-    pixel_groups: BTreeMap<String, Value>,
+    pixel_groups: OrderedKeys,
+}
+
+/// Clés d'un objet JSON dans l'ordre du fichier (`serde_json::Map` les trie).
+#[derive(Default)]
+struct OrderedKeys(Vec<String>);
+
+impl<'de> Deserialize<'de> for OrderedKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = OrderedKeys;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("un objet")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<OrderedKeys, A::Error> {
+                let mut keys = Vec::new();
+                while let Some((key, _)) = map.next_entry::<String, serde::de::IgnoredAny>()? {
+                    keys.push(key);
+                }
+                Ok(OrderedKeys(keys))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
 }
 
 #[derive(Deserialize)]
@@ -60,37 +108,111 @@ struct OflMatrixInsert {
     insert: String,
     repeat_for: Value,
     channel_order: String,
-    template_channels: Vec<String>,
+    /// `null` : canal inutilisé.
+    template_channels: Vec<Option<String>>,
 }
 
-/// Cellules d'une matrice à une dimension, dans l'ordre, et groupes de cellules.
+/// Cellules de la matrice avec leur position (x, y, z en partant de 1), et groupes de cellules.
 struct Pixels {
-    keys: Vec<String>,
+    cells: Vec<(String, [u32; 3])>,
     groups: Vec<String>,
-    one_dimensional: bool,
 }
 
 impl Pixels {
     fn new(matrix: Option<&OflMatrix>) -> Self {
         let Some(matrix) = matrix else {
-            return Self { keys: Vec::new(), groups: Vec::new(), one_dimensional: true };
+            return Self { cells: Vec::new(), groups: Vec::new() };
         };
-        let (keys, one_dimensional) = match (&matrix.pixel_keys, matrix.pixel_count) {
+        let mut cells = Vec::new();
+        match (&matrix.pixel_keys, matrix.pixel_count) {
             (Some(planes), _) => {
-                let rows = planes.iter().map(Vec::len).max().unwrap_or(0);
-                let keys = planes.iter().flatten().flatten().flatten().cloned().collect();
-                (keys, planes.len() <= 1 && rows <= 1)
+                for (z, plane) in planes.iter().enumerate() {
+                    for (y, row) in plane.iter().enumerate() {
+                        for (x, key) in row.iter().enumerate() {
+                            if let Some(key) = key {
+                                cells.push((key.clone(), [x as u32 + 1, y as u32 + 1, z as u32 + 1]));
+                            }
+                        }
+                    }
+                }
             }
-            (None, Some([x, y, z])) => {
-                // Clés générées par OFL : "1", "2"… sur la seule dimension utilisée.
-                let used = [x, y, z].into_iter().filter(|n| *n > 1).count();
-                let n = x * y * z;
-                ((1..=n).map(|i| i.to_string()).collect(), used <= 1)
+            (None, Some(count)) => {
+                // Clés générées par OFL : "3" sur un seul axe, "(x, y)" sur deux, "(x, y, z)" sur trois.
+                let axes: Vec<usize> = (0..3).filter(|&a| count[a] > 1).collect();
+                for z in 1..=count[2] {
+                    for y in 1..=count[1] {
+                        for x in 1..=count[0] {
+                            let p = [x, y, z];
+                            let key = match axes.as_slice() {
+                                [] => "1".to_string(),
+                                [a] => p[*a].to_string(),
+                                [a, b] => format!("({}, {})", p[*a], p[*b]),
+                                _ => format!("({x}, {y}, {z})"),
+                            };
+                            cells.push((key, p));
+                        }
+                    }
+                }
             }
-            (None, None) => (Vec::new(), true),
-        };
-        Self { keys, groups: matrix.pixel_groups.keys().cloned().collect(), one_dimensional }
+            (None, None) => {}
+        }
+        Self { cells, groups: matrix.pixel_groups.0.clone() }
     }
+
+    fn keys(&self) -> impl Iterator<Item = &String> {
+        self.cells.iter().map(|(key, _)| key)
+    }
+
+    /// Cellules dans l'ordre d'un `repeatFor` « eachPixelXYZ », « eachPixelYXZ »… :
+    /// le premier axe varie le plus vite.
+    fn ordered(&self, order: &str) -> Option<Vec<String>> {
+        let mut cells: Vec<&(String, [u32; 3])> = self.cells.iter().collect();
+        if order == "eachPixelABC" {
+            cells.sort_by(|a, b| natural_cmp(&a.0, &b.0));
+        } else {
+            let axes: Vec<usize> = order
+                .strip_prefix("eachPixel")?
+                .chars()
+                .map(|c| match c {
+                    'X' => Some(0),
+                    'Y' => Some(1),
+                    'Z' => Some(2),
+                    _ => None,
+                })
+                .collect::<Option<_>>()?;
+            let [first, second, third] = axes[..] else { return None };
+            cells.sort_by_key(|(_, p)| (p[third], p[second], p[first]));
+        }
+        Some(cells.into_iter().map(|(key, _)| key.clone()).collect())
+    }
+}
+
+/// Ordre alphanumérique d'OFL : 1 < 2 < 10 < alice < bob.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    fn chunks(s: &str) -> Vec<(bool, String)> {
+        let mut out: Vec<(bool, String)> = Vec::new();
+        for c in s.chars() {
+            let digit = c.is_ascii_digit();
+            match out.last_mut() {
+                Some((d, text)) if *d == digit => text.push(c),
+                _ => out.push((digit, c.to_string())),
+            }
+        }
+        out
+    }
+    let (ca, cb) = (chunks(a), chunks(b));
+    for (x, y) in ca.iter().zip(&cb) {
+        let ord = match (x, y) {
+            ((true, x), (true, y)) => x.parse::<u64>().unwrap_or(0).cmp(&y.parse::<u64>().unwrap_or(0)),
+            ((false, x), (false, y)) => x.to_lowercase().cmp(&y.to_lowercase()),
+            ((true, _), (false, _)) => std::cmp::Ordering::Less,
+            ((false, _), (true, _)) => std::cmp::Ordering::Greater,
+        };
+        if ord.is_ne() {
+            return ord;
+        }
+    }
+    ca.len().cmp(&cb.len())
 }
 
 /// Ce que désigne un nom de canal utilisé dans un mode.
@@ -114,7 +236,13 @@ fn template_base(template: &str) -> String {
 /// et canaux de matrice générés pour chaque cellule et chaque groupe.
 fn channel_refs<'a>(fixture: &'a OflFixture, pixels: &Pixels) -> HashMap<String, ChannelRef<'a>> {
     let mut refs = HashMap::new();
-    let mut add = |name: &str, channel: &'a OflChannel, base: String, head: Option<String>| {
+    fn add<'a>(
+        refs: &mut HashMap<String, ChannelRef<'a>>,
+        name: &str,
+        channel: &'a OflChannel,
+        base: String,
+        head: Option<String>,
+    ) {
         refs.insert(
             name.to_string(),
             ChannelRef { channel, coarse: name.into(), base: base.clone(), head: head.clone(), level: 0 },
@@ -129,27 +257,71 @@ fn channel_refs<'a>(fixture: &'a OflFixture, pixels: &Pixels) -> HashMap<String,
                 ChannelRef { channel, coarse: name.into(), base: base.clone(), head: head.clone(), level: i + 1 },
             );
         }
-    };
+    }
     for (name, channel) in &fixture.available_channels {
-        add(name, channel, name.clone(), None);
+        add(&mut refs, name, channel, name.clone(), None);
     }
     // Canaux commutés : on retient la fonction active quand le canal qui les
     // commande est à sa valeur par défaut. Les autres fonctions viendront plus tard.
-    for (controller, switch, target) in default_switch_targets(fixture) {
-        if let Some(channel) = fixture.available_channels.get(&target) {
-            add(&switch, channel, format!("{switch} (selon {controller})"), None);
+    let switches = default_switch_targets(fixture);
+    for (controller, switch, target) in &switches {
+        let base = format!("{switch} (selon {controller})");
+        let Some(target) = target else {
+            // Aucune fonction dans cette position du sélecteur.
+            refs.insert(
+                switch.clone(),
+                ChannelRef { channel: &NO_FUNCTION, coarse: switch.clone(), base, head: None, level: 0 },
+            );
+            continue;
+        };
+        if let Some(channel) = fixture.available_channels.get(target) {
+            add(&mut refs, switch, channel, base, None);
+            continue;
+        }
+        // Canal fin commuté : « Gobo Rotation fine » -> « Gobo Rotation Angle fine »,
+        // rattaché au canal commuté qui désigne « Gobo Rotation Angle ».
+        for (coarse_name, channel) in &fixture.available_channels {
+            let Some(level) = channel.fine_channel_aliases.iter().position(|a| a == target) else { continue };
+            let coarse_switch = switches
+                .iter()
+                .find(|(c, _, t)| c == controller && t.as_deref() == Some(coarse_name.as_str()));
+            // Sans canal commuté pour le grossier, c'est le canal lui-même (« Dimmer fine / Step
+            // Duration » est le fin de « Dimmer » à la position par défaut).
+            let (coarse, base) = match coarse_switch {
+                Some((_, coarse_switch, _)) => (coarse_switch.clone(), format!("{coarse_switch} (selon {controller})")),
+                None => (coarse_name.clone(), coarse_name.clone()),
+            };
+            refs.entry(switch.clone()).or_insert(ChannelRef { channel, coarse, base, head: None, level: level + 1 });
         }
     }
     for (template, channel) in &fixture.template_channels {
-        for key in pixels.keys.iter().chain(&pixels.groups) {
-            add(&template.replace("$pixelKey", key), channel, template_base(template), Some(key.clone()));
+        for key in pixels.keys().chain(&pixels.groups) {
+            add(&mut refs, &template.replace("$pixelKey", key), channel, template_base(template), Some(key.clone()));
         }
     }
     refs
 }
 
-/// Pour chaque canal commuté : (canal qui le commande, canal commuté, canal réel actif par défaut).
-fn default_switch_targets(fixture: &OflFixture) -> Vec<(String, String, String)> {
+/// Canal sans fonction, pour un canal commuté qui ne fait rien à la position par défaut.
+static NO_FUNCTION: std::sync::LazyLock<OflChannel> = std::sync::LazyLock::new(|| OflChannel {
+    fine_channel_aliases: Vec::new(),
+    dmx_value_resolution: None,
+    default_value: None,
+    capability: Some(OflCapability {
+        dmx_range: None,
+        kind: "NoFunction".into(),
+        comment: None,
+        menu_click: None,
+        extra: BTreeMap::new(),
+    }),
+    capabilities: None,
+    turns_off: Vec::new(),
+});
+
+/// Pour chaque canal commuté : (canal qui le commande, canal commuté, canal réel actif par
+/// défaut ; `None` = aucune fonction). Un canal commuté absent de la plage par défaut prend
+/// la première fonction qui lui est donnée ailleurs.
+fn default_switch_targets(fixture: &OflFixture) -> Vec<(String, String, Option<String>)> {
     let mut targets = Vec::new();
     for (controller_name, controller) in &fixture.available_channels {
         let Some(caps) = &controller.capabilities else { continue };
@@ -157,45 +329,51 @@ fn default_switch_targets(fixture: &OflFixture) -> Vec<(String, String, String)>
             Some(Value::Number(n)) => n.as_u64().unwrap_or(0) as u32,
             _ => 0,
         };
+        let switches_of = |cap: &OflCapability| match cap.extra.get("switchChannels") {
+            Some(Value::Object(map)) => Some(map.clone()),
+            _ => None,
+        };
         // Plage contenant la valeur par défaut, sinon la première.
         let active = caps
             .iter()
             .find(|c| c.dmx_range.is_some_and(|[a, b]| (a..=b).contains(&default)))
             .or(caps.first());
-        let Some(Value::Object(switches)) = active.and_then(|c| c.extra.get("switchChannels")) else {
-            continue;
-        };
-        for (switch, target) in switches {
-            if let Some(target) = target.as_str() {
-                targets.push((controller_name.clone(), switch.clone(), target.to_string()));
+        let active = active.and_then(switches_of).unwrap_or_default();
+        let mut names: Vec<String> = Vec::new();
+        for cap in caps {
+            for name in switches_of(cap).unwrap_or_default().keys() {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
             }
+        }
+        for switch in names {
+            let target = match active.get(&switch) {
+                Some(value) => value.as_str().map(String::from),
+                None => caps
+                    .iter()
+                    .filter_map(switches_of)
+                    .find_map(|m| m.get(&switch).and_then(Value::as_str).map(String::from)),
+            };
+            targets.push((controller_name.clone(), switch, target));
         }
     }
     targets
 }
 
-/// Déroule une insertion de matrice en noms de canaux concrets.
-fn expand_insert(insert: &OflMatrixInsert, pixels: &Pixels, mode: &str) -> Result<Vec<String>, OflError> {
+/// Déroule une insertion de matrice en noms de canaux concrets (`None` : canal inutilisé).
+fn expand_insert(insert: &OflMatrixInsert, pixels: &Pixels, mode: &str) -> Result<Vec<Option<String>>, OflError> {
     let unsupported = |feature| OflError::Unsupported { mode: mode.to_string(), feature };
     if insert.insert != "matrixChannels" {
         return Err(unsupported("ce type d'insertion"));
     }
     let keys: Vec<String> = match &insert.repeat_for {
-        Value::String(order) if order.starts_with("eachPixel") && order != "eachPixelGroup" => {
-            if !pixels.one_dimensional {
-                return Err(unsupported("la matrice en 2D ou 3D"));
-            }
-            let mut keys = pixels.keys.clone();
-            if order == "eachPixelABC" {
-                keys.sort();
-            }
-            keys
-        }
         Value::String(order) if order == "eachPixelGroup" => pixels.groups.clone(),
+        Value::String(order) => pixels.ordered(order).ok_or_else(|| unsupported("cet ordre de répétition"))?,
         Value::Array(list) => list.iter().filter_map(|k| k.as_str().map(String::from)).collect(),
         _ => return Err(unsupported("cet ordre de répétition")),
     };
-    let concrete = |template: &String, key: &String| template.replace("$pixelKey", key);
+    let concrete = |template: &Option<String>, key: &String| template.as_ref().map(|t| t.replace("$pixelKey", key));
     Ok(match insert.channel_order.as_str() {
         "perPixel" => keys
             .iter()
@@ -253,7 +431,7 @@ pub fn parse(json: &str, key: &str, manufacturer: &str) -> Result<FixtureType, O
     let mut modes = Vec::new();
     let mut warnings = Vec::new();
     for mode in &fixture.modes {
-        match parse_mode(mode, &refs, &pixels) {
+        match parse_mode(mode, &refs, &pixels, &fixture) {
             Ok(mode) => modes.push(mode),
             Err(err) => warnings.push(err.to_string()),
         }
@@ -278,6 +456,7 @@ fn parse_mode(
     mode: &OflMode,
     refs: &HashMap<String, ChannelRef<'_>>,
     pixels: &Pixels,
+    fixture: &OflFixture,
 ) -> Result<Mode, OflError> {
     // Liste à plat des canaux du mode, insertions de matrice déroulées.
     let mut names: Vec<Option<String>> = Vec::new();
@@ -287,7 +466,7 @@ fn parse_mode(
             Value::String(name) => names.push(Some(name.clone())),
             Value::Object(_) => {
                 let insert: OflMatrixInsert = serde_json::from_value(entry.clone())?;
-                names.extend(expand_insert(&insert, pixels, &mode.name)?.into_iter().map(Some));
+                names.extend(expand_insert(&insert, pixels, &mode.name)?);
             }
             _ => {
                 return Err(OflError::Unsupported { mode: mode.name.clone(), feature: "ce type d'entrée" });
@@ -316,7 +495,7 @@ fn parse_mode(
         if used.is_empty() {
             return Err(OflError::FineWithoutCoarse { mode: mode.name.clone(), channel: coarse.into() });
         }
-        parameters.push((refs[coarse].head.clone(), parse_parameter(coarse, &refs[coarse], used)?));
+        parameters.push((refs[coarse].head.clone(), parse_parameter(coarse, &refs[coarse], used, fixture)?));
     }
     parameters.sort_by_key(|(_, p)| p.offsets[0]);
 
@@ -345,8 +524,22 @@ fn parse_mode(
     })
 }
 
-fn parse_parameter(name: &str, reference: &ChannelRef<'_>, offsets: Vec<u16>) -> Result<Parameter, OflError> {
+fn parse_parameter(
+    name: &str,
+    reference: &ChannelRef<'_>,
+    offsets: Vec<u16>,
+    fixture: &OflFixture,
+) -> Result<Parameter, OflError> {
     let channel = reference.channel;
+    // Roue par défaut d'une plage : celle qui porte le nom du canal.
+    let channel_key = fixture
+        .available_channels
+        .iter()
+        .chain(&fixture.template_channels)
+        .find(|(_, c)| std::ptr::eq(*c, channel))
+        .map(|(key, _)| key.as_str())
+        .unwrap_or(name);
+    let wheels = Wheels { wheels: &fixture.wheels, channel: channel_key };
     let invalid = |message: String| OflError::InvalidChannel { channel: name.into(), message };
 
     let raw_caps: Vec<&OflCapability> = match (&channel.capability, &channel.capabilities) {
@@ -363,7 +556,7 @@ fn parse_parameter(name: &str, reference: &ChannelRef<'_>, offsets: Vec<u16>) ->
                 Some([start, end]) => to_u16(start, resolution)..=to_u16_end(end, resolution),
                 None => 0..=u16::MAX,
             };
-            convert_capability(cap, range)
+            convert_capability(cap, range, &wheels)
         })
         .collect::<Vec<_>>();
 
@@ -448,19 +641,7 @@ fn hex_color(s: &str) -> Option<[u8; 3]> {
 }
 
 fn speed_text(extra: &BTreeMap<String, Value>) -> Option<String> {
-    let word = |s: String| match s.as_str() {
-        "fast" => "rapide".to_string(),
-        "slow" => "lent".to_string(),
-        "stop" => "arrêt".to_string(),
-        "fast reverse" => "rapide inverse".to_string(),
-        "slow reverse" => "lent inverse".to_string(),
-        _ => s,
-    };
-    match (text(extra, "speedStart"), text(extra, "speedEnd"), text(extra, "speed")) {
-        (Some(a), Some(b), _) => Some(format!("{} à {}", word(a), word(b))),
-        (_, _, Some(s)) => Some(word(s)),
-        _ => None,
-    }
+    speed_between(extra, "speed")
 }
 
 fn color_name(color: &str) -> &str {
@@ -481,8 +662,22 @@ fn color_name(color: &str) -> &str {
     }
 }
 
-fn convert_capability(cap: &OflCapability, range: std::ops::RangeInclusive<u16>) -> Capability {
+fn convert_capability(cap: &OflCapability, range: std::ops::RangeInclusive<u16>, wheels: &Wheels) -> Capability {
     let extra = &cap.extra;
+    if let Some((kind, label, resource)) = wheels.capability(cap) {
+        let label = match &cap.comment {
+            Some(comment) if !comment.eq_ignore_ascii_case(&label) => format!("{label} — {comment}"),
+            _ => label,
+        };
+        return Capability {
+            range,
+            kind,
+            label,
+            hidden: cap.menu_click.as_deref() == Some("hidden"),
+            angle: angle(extra),
+            resource,
+        };
+    }
     let speed = speed_text(extra);
     let with_speed = |base: &str| match &speed {
         Some(s) => format!("{base} ({s})"),
@@ -573,7 +768,181 @@ fn convert_capability(cap: &OflCapability, range: std::ops::RangeInclusive<u16>)
         label,
         hidden: cap.menu_click.as_deref() == Some("hidden"),
         angle: angle(extra),
+        resource: None,
     }
+}
+
+/// Roues de la fiche, vues depuis un canal.
+struct Wheels<'a> {
+    wheels: &'a BTreeMap<String, OflWheel>,
+    /// Nom du canal : roue par défaut d'une plage qui n'en nomme pas.
+    channel: &'a str,
+}
+
+/// Ce que désigne un numéro d'emplacement : un emplacement, ou un entre-deux (« 1.5 »).
+struct SlotView {
+    label: String,
+    kind: CapabilityKind,
+    resource: Option<String>,
+}
+
+impl Wheels<'_> {
+    /// Plages de roue (`WheelSlot`, `WheelShake`, `WheelSlotRotation`, `WheelRotation`) :
+    /// fonction, libellé en français et image du gobo. `None` pour les autres types.
+    fn capability(&self, cap: &OflCapability) -> Option<(CapabilityKind, String, Option<String>)> {
+        let extra = &cap.extra;
+        let wheel_name = match extra.get("wheel") {
+            Some(Value::String(name)) => name.as_str(),
+            Some(Value::Array(names)) => names.first().and_then(Value::as_str).unwrap_or(self.channel),
+            _ => self.channel,
+        };
+        let wheel = self.wheels.get(wheel_name);
+        let number = |key: &str| extra.get(key).and_then(Value::as_f64);
+        match cap.kind.as_str() {
+            "WheelSlot" | "WheelShake" => {
+                let view = match (number("slotNumber"), number("slotNumberStart"), number("slotNumberEnd")) {
+                    (Some(n), _, _) => slot_view(wheel, n),
+                    (None, Some(a), Some(b)) => {
+                        let (a, b) = (slot_view(wheel, a), slot_view(wheel, b));
+                        let kind = merge_kinds(a.kind, b.kind);
+                        SlotView { label: format!("{} → {}", a.label, b.label), kind, resource: None }
+                    }
+                    _ => SlotView { label: "Position de roue".into(), kind: CapabilityKind::Gobo, resource: None },
+                };
+                if cap.kind == "WheelShake" {
+                    let speed = speed_between(extra, "shakeSpeed");
+                    let label = match speed {
+                        Some(speed) => format!("Secousse {} ({speed})", view.label),
+                        None => format!("Secousse {}", view.label),
+                    };
+                    return Some((view.kind, label, view.resource));
+                }
+                Some((view.kind, view.label, view.resource))
+            }
+            "WheelSlotRotation" => {
+                let what = if wheel.is_some_and(is_color_wheel) { "Rotation de la couleur" } else { "Rotation du gobo" };
+                let label = rotation_label(extra, what, "Indexation du gobo");
+                Some((CapabilityKind::Other(cap.kind.clone()), label, None))
+            }
+            "WheelRotation" => {
+                let label = rotation_label(extra, "Rotation de la roue", "Position de la roue");
+                Some((CapabilityKind::Other(cap.kind.clone()), label, None))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Roue dont la plupart des emplacements sont des couleurs.
+fn is_color_wheel(wheel: &OflWheel) -> bool {
+    let colors = wheel.slots.iter().filter(|s| s.kind == "Color").count();
+    colors * 2 > wheel.slots.len()
+}
+
+/// Emplacement `n` (à partir de 1) ; un numéro fractionnaire désigne l'entre-deux.
+fn slot_view(wheel: Option<&OflWheel>, n: f64) -> SlotView {
+    if n.fract() != 0.0 {
+        let (a, b) = (slot_view(wheel, n.floor()), slot_view(wheel, n.ceil()));
+        let kind = merge_kinds(a.kind, b.kind);
+        return SlotView { label: format!("{} / {}", a.label, b.label), kind, resource: None };
+    }
+    let index = n as usize;
+    let Some((wheel, slot)) = wheel.and_then(|w| Some((w, w.slots.get(index.checked_sub(1)?)?))) else {
+        return SlotView { label: format!("Position {index}"), kind: CapabilityKind::Gobo, resource: None };
+    };
+    // Rang parmi les emplacements de même type : « Gobo 3 » est le troisième gobo.
+    let rank = wheel.slots[..index].iter().filter(|s| s.kind == slot.kind).count();
+    let resource = match &slot.resource {
+        Some(Value::String(path)) => Some(path.clone()),
+        Some(Value::Object(object)) => object.get("key").and_then(Value::as_str).map(String::from),
+        _ => None,
+    };
+    let resource_name = resource.as_deref().and_then(|r| r.rsplit('/').next()).map(|r| r.replace('-', " "));
+    let color_wheel = is_color_wheel(wheel);
+    let (kind, generic) = match slot.kind.as_str() {
+        "Open" if color_wheel => (CapabilityKind::ColorPreset { colors: vec![[255, 255, 255]] }, "Ouvert".to_string()),
+        "Open" => (CapabilityKind::Gobo, "Ouvert".to_string()),
+        "Closed" => (CapabilityKind::Gobo, "Fermé".to_string()),
+        "Color" => {
+            let colors = slot.colors.iter().filter_map(|c| hex_color(c)).collect();
+            let name = slot.color_temperature.clone().unwrap_or_else(|| format!("Couleur {rank}"));
+            (CapabilityKind::ColorPreset { colors }, name)
+        }
+        "Gobo" => (CapabilityKind::Gobo, format!("Gobo {rank}")),
+        "Prism" => (CapabilityKind::Prism, "Prisme".to_string()),
+        "Iris" => (CapabilityKind::Iris, "Iris".to_string()),
+        "Frost" => (CapabilityKind::Gobo, "Frost".to_string()),
+        "AnimationGoboStart" => (CapabilityKind::Gobo, "Gobo d'animation".to_string()),
+        "AnimationGoboEnd" => (CapabilityKind::Gobo, "Fin du gobo d'animation".to_string()),
+        other => (CapabilityKind::Gobo, other.to_string()),
+    };
+    let label = match (&slot.name, resource_name) {
+        (Some(name), _) => name.clone(),
+        (None, Some(image)) if slot.kind == "Gobo" => format!("{generic} ({image})"),
+        _ => generic,
+    };
+    SlotView { label, kind, resource }
+}
+
+/// Deux emplacements vus ensemble : couleurs réunies, sinon gobo.
+fn merge_kinds(a: CapabilityKind, b: CapabilityKind) -> CapabilityKind {
+    match (a, b) {
+        (CapabilityKind::ColorPreset { colors: mut a }, CapabilityKind::ColorPreset { colors: b }) => {
+            a.extend(b);
+            CapabilityKind::ColorPreset { colors: a }
+        }
+        (a, b) if a == b => a,
+        _ => CapabilityKind::Gobo,
+    }
+}
+
+/// Rotation : « Rotation du gobo (lent à rapide, horaire) », « Indexation du gobo (0° à 359°) ».
+fn rotation_label(extra: &BTreeMap<String, Value>, rotation: &str, indexing: &str) -> String {
+    if let Some((a, b)) = angle(extra) {
+        return format!("{indexing} ({a}° à {b}°)");
+    }
+    match speed_between(extra, "speed") {
+        Some(speed) if speed == "arrêt" => format!("{rotation} arrêtée"),
+        Some(speed) => format!("{rotation} ({speed})"),
+        None => rotation.to_string(),
+    }
+}
+
+/// Vitesse en français : `<préfixe>Start` et `<préfixe>End`, ou `<préfixe>` seul.
+fn speed_between(extra: &BTreeMap<String, Value>, prefix: &str) -> Option<String> {
+    let start = text(extra, &format!("{prefix}Start"));
+    let end = text(extra, &format!("{prefix}End"));
+    match (start, end, text(extra, prefix)) {
+        (Some(a), Some(b), _) => {
+            let (a, b) = (speed_words(&a), speed_words(&b));
+            // « lent horaire à rapide horaire » -> « lent à rapide, horaire ».
+            let direction = |s: &str| s.rsplit_once(' ').map(|(w, d)| (w.to_string(), d.to_string()));
+            match (direction(&a), direction(&b)) {
+                (Some((wa, da)), Some((wb, db))) if da == db && (da == "horaire" || da == "antihoraire") => {
+                    Some(format!("{wa} à {wb}, {da}"))
+                }
+                _ => Some(format!("{a} à {b}")),
+            }
+        }
+        (_, _, Some(s)) => Some(speed_words(&s)),
+        _ => None,
+    }
+}
+
+/// « slow CCW » -> « lent antihoraire ».
+fn speed_words(text: &str) -> String {
+    text.split_whitespace()
+        .map(|word| match word {
+            "fast" => "rapide",
+            "slow" => "lent",
+            "stop" => "arrêt",
+            "reverse" => "inverse",
+            "CW" => "horaire",
+            "CCW" => "antihoraire",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Attribut d'un canal : le type de plage le plus représenté, hors « aucune fonction ».
@@ -670,6 +1039,115 @@ mod tests {
         assert_eq!(mode.parameters.len(), 10);
         let shutter = &mode.parameters[0];
         assert_eq!(shutter.capability_at(0).unwrap().label, "Fermé");
+    }
+
+    /// Canaux commutés (forme des fiches Martin et Robe d'OFL) : le canal fin commuté suit
+    /// son grossier, une position « null » ne fait rien, et un canal commuté absent de la
+    /// plage par défaut prend la fonction donnée ailleurs.
+    #[test]
+    fn switched_channels_with_fine_and_null_targets() {
+        let json = r#"{
+            "name": "Commuté",
+            "availableChannels": {
+                "Gobo Wheel": { "defaultValue": 0, "capabilities": [
+                    { "dmxRange": [0, 127], "type": "WheelSlot", "slotNumber": 1,
+                      "switchChannels": { "Gobo Rotation": "Gobo Angle", "Gobo Rotation fine": "Gobo Angle fine", "Extra": null } },
+                    { "dmxRange": [128, 255], "type": "WheelSlot", "slotNumber": 2,
+                      "switchChannels": { "Gobo Rotation": "Gobo Speed", "Gobo Rotation fine": "Gobo Speed fine", "Extra": null, "Mode FX": "FX" } }
+                ] },
+                "Gobo Angle": { "fineChannelAliases": ["Gobo Angle fine"], "capability": { "type": "WheelSlotRotation", "angleStart": "0deg", "angleEnd": "360deg" } },
+                "Gobo Speed": { "fineChannelAliases": ["Gobo Speed fine"], "capability": { "type": "WheelSlotRotation", "speedStart": "slow CW", "speedEnd": "fast CW" } },
+                "FX": { "capability": { "type": "Effect", "effectName": "Chase" } }
+            },
+            "modes": [ { "name": "16 bits", "channels": ["Gobo Wheel", "Gobo Rotation", "Gobo Rotation fine", "Extra", "Mode FX"] } ]
+        }"#;
+        let fixture = parse(json, "test/commute", "Test").unwrap();
+        assert!(fixture.warnings.is_empty(), "{:?}", fixture.warnings);
+        let mode = &fixture.modes[0];
+        assert_eq!(mode.footprint, 5);
+        let find = |name: &str| mode.parameters.iter().find(|p| p.name == name).unwrap();
+        assert_eq!(find("Gobo Rotation").offsets, [1, 2], "grossier puis fin");
+        assert_eq!(find("Extra").capabilities[0].kind, CapabilityKind::NoFunction);
+        assert_eq!(find("Mode FX").attribute, Attribute::Effect);
+    }
+
+    /// Matrice 2D : une tête par cellule, dans l'ordre du `repeatFor` ; groupes dans l'ordre du fichier.
+    #[test]
+    fn two_dimensional_matrix_is_flattened() {
+        let json = r#"{
+            "name": "Panneau",
+            "matrix": { "pixelCount": [2, 2, 1], "pixelGroups": { "Haut": { "y": ["=1"] }, "Bas": { "y": ["=2"] } } },
+            "availableChannels": {},
+            "templateChannels": { "Dimmer $pixelKey": { "capability": { "type": "Intensity" } } },
+            "modes": [
+                { "name": "Pixels", "channels": [ { "insert": "matrixChannels", "repeatFor": "eachPixelYXZ",
+                    "channelOrder": "perPixel", "templateChannels": ["Dimmer $pixelKey", null] } ] },
+                { "name": "Groupes", "channels": [ { "insert": "matrixChannels", "repeatFor": "eachPixelGroup",
+                    "channelOrder": "perPixel", "templateChannels": ["Dimmer $pixelKey"] } ] }
+            ]
+        }"#;
+        let fixture = parse(json, "test/panneau", "Test").unwrap();
+        assert!(fixture.warnings.is_empty(), "{:?}", fixture.warnings);
+        let pixels = &fixture.modes[0];
+        assert_eq!(pixels.footprint, 8, "un canal inutilisé par cellule");
+        assert_eq!(pixels.heads, ["(1, 1)", "(1, 2)", "(2, 1)", "(2, 2)"], "Y varie le plus vite");
+        assert_eq!(fixture.modes[1].heads, ["Haut", "Bas"]);
+        assert_eq!(natural_cmp("2", "10"), std::cmp::Ordering::Less);
+    }
+
+    /// Fiche d'OFL livrée dans `library/ofl.zip`.
+    fn bundled_ofl(key: &str) -> String {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../library/ofl.zip");
+        crate::archive::Archive::open_file(std::path::Path::new(path)).unwrap().read(key).unwrap()
+    }
+
+    /// Roues d'une vraie fiche OFL : emplacements nommés d'après `wheels`, entre-deux,
+    /// images de gobos, secousses, rotation des gobos et de la roue.
+    #[test]
+    fn wheels_of_varytec_hero_spot_230() {
+        let fixture = parse(&bundled_ofl("varytec/hero-spot-230"), "varytec/hero-spot-230", "Varytec").unwrap();
+        let mode = fixture.modes.iter().find(|m| m.name == "18-channel").unwrap();
+        let find = |name: &str| mode.parameters.iter().find(|p| p.name == name).unwrap();
+        let at = |name: &str, dmx: u16| find(name).capability_at(dmx * 257).unwrap().clone();
+
+        // Roue de couleurs : c'est une couleur, plus une position de gobo.
+        let colors = find("Color Wheel");
+        assert_eq!(colors.attribute, Attribute::ColorMacro);
+        assert_eq!(at("Color Wheel", 2).label, "Ouvert");
+        assert_eq!(at("Color Wheel", 18).label, "Red");
+        assert_eq!(at("Color Wheel", 9).label, "Ouvert / Red", "slotNumber 1.5");
+        assert_eq!(at("Color Wheel", 35).label, "3000K");
+        assert_eq!(at("Color Wheel", 150).label, "Rotation de la roue (rapide à lent, horaire)");
+        assert_eq!(at("Color Wheel", 197).label, "Rotation de la roue arrêtée");
+
+        // Roue de gobos : rang parmi les gobos, nom de l'image, et l'image gardée.
+        let gobo = at("Gobo Wheel", 10);
+        assert_eq!(gobo.kind, CapabilityKind::Gobo);
+        assert_eq!(gobo.label, "Gobo 1 (5 fold swirl inverted)");
+        assert_eq!(gobo.resource.as_deref(), Some("gobos/5-fold-swirl-inverted"));
+        assert_eq!(at("Gobo Wheel", 3).label, "Ouvert");
+        let shake = at("Gobo Wheel", 80);
+        assert_eq!(shake.label, "Secousse Gobo 1 (5 fold swirl inverted) (lent à rapide)");
+        assert_eq!(shake.resource.as_deref(), Some("gobos/5-fold-swirl-inverted"));
+        assert_eq!(find("Gobo Wheel").attribute, Attribute::Gobo);
+
+        // Rotation des gobos de l'autre roue.
+        assert_eq!(at("Gobo Rotation", 3).label, "Rotation du gobo arrêtée");
+        assert_eq!(at("Gobo Rotation", 20).label, "Indexation du gobo (0° à 359°)");
+        assert_eq!(at("Gobo Rotation", 60).label, "Rotation du gobo (rapide à lent, horaire)");
+        assert_eq!(at("Gobo Rotation", 200).label, "Rotation du gobo (lent à rapide, antihoraire)");
+    }
+
+    /// Positions qui défilent d'un emplacement à l'autre (`slotNumberStart`/`End`), couleurs
+    /// réelles reprises de la roue (Martin MAC 250 Krypton).
+    #[test]
+    fn scrolling_color_wheel_of_mac_250_krypton() {
+        let fixture = parse(&bundled_ofl("martin/mac-250-krypton"), "martin/mac-250-krypton", "Martin").unwrap();
+        let wheel = fixture.modes[0].parameters.iter().find(|p| p.name == "Color Wheel").unwrap();
+        let cap = wheel.capability_at(16 * 257).unwrap();
+        assert_eq!(cap.label, "CTB → Yellow 603", "filtre CTB nommé par sa température");
+        let yellow = [0xed, 0xe0, 0x4b];
+        assert!(matches!(&cap.kind, CapabilityKind::ColorPreset { colors } if colors.contains(&yellow)));
     }
 
     #[test]

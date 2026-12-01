@@ -40,6 +40,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
 tempfile = "3"
+zip = { version = "9", default-features = false }
 tungstenite = "0.28"
 rosc = "0.11"
 image = { version = "0.25", default-features = false, features = ["png"] }

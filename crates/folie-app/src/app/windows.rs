@@ -517,6 +517,9 @@ impl FolieApp {
                     self.patch_changed();
                     self.mark_dirty();
                 }
+                if self.fixtures_view.take_reload_library() {
+                    self.reload_library();
+                }
                 if let Some(key) = self.fixtures_view.take_imported() {
                     self.reload_library();
                     self.fixtures_view.select_type(&self.library, &key);

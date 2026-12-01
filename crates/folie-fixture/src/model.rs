@@ -211,6 +211,9 @@ pub struct Capability {
     pub hidden: bool,
     /// Angle physique au début et à la fin de la plage, en degrés.
     pub angle: Option<(f32, f32)>,
+    /// Image de l'emplacement de roue, telle que la donne la fiche OFL (« gobos/rays » :
+    /// ressource d'Open Fixture Library). Gardée pour afficher des vignettes de gobos.
+    pub resource: Option<String>,
 }
 
 impl Capability {

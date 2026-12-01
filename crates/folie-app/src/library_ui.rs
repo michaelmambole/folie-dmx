@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use eframe::egui::{self, Key, RichText};
-use folie_fixture::library::{self, slug};
-use folie_fixture::{FixtureType, Library, gdtf, ofl};
+use folie_fixture::library::{self, Entry, slug};
+use folie_fixture::{FixtureType, Library, Origin, gdtf, ofl, qxf};
 
 use crate::theme;
 
@@ -30,8 +30,16 @@ pub enum ImportOutcome {
 }
 
 impl ImportDialog {
-    /// Fiche OFL (`.json`) ou GDTF (`.gdtf`, convertie au passage).
+    /// Fiche OFL (`.json`), GDTF (`.gdtf`) ou QLC+ (`.qxf`), convertie au passage.
     pub fn from_file(path: &Path, library: &Library) -> Result<Self, String> {
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("qxf")) {
+            let xml = std::fs::read_to_string(path).map_err(|e| format!("{} : {e}", path.display()))?;
+            let converted = qxf::convert(&xml)?;
+            let mut dialog = Self::from_json(converted.ofl_json, None, library)?.with_manufacturer(&converted.manufacturer);
+            dialog.notes = converted.warnings;
+            dialog.notes.insert(0, "Convertie depuis QLC+".into());
+            return Ok(dialog);
+        }
         let gdtf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gdtf"));
         if gdtf {
             let bytes = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
@@ -51,7 +59,7 @@ impl ImportDialog {
         let preview = ofl::parse(&json, "import/apercu", "").map_err(|e| format!("Fiche illisible : {e}"))?;
         let manufacturer = folder
             .map(slug)
-            .and_then(|key| library.fixtures.iter().find(|f| f.key.starts_with(&format!("{key}/"))))
+            .and_then(|key| library.entries().iter().find(|f| f.key.starts_with(&format!("{key}/"))))
             .map(|f| f.manufacturer.clone())
             .unwrap_or_default();
         let model = preview.name.clone();
@@ -97,7 +105,7 @@ impl ImportDialog {
             for mode in &self.preview.modes {
                 let heads = if mode.heads.len() > 1 { format!(", {} cellules", mode.heads.len()) } else { String::new() };
                 ui.label(
-                    RichText::new(format!("{} : {} canaux{heads}", mode.name, mode.footprint)).color(theme::MUTED),
+                    RichText::new(format!("{} : {}{heads}", mode.name, channels(mode.footprint))).color(theme::MUTED),
                 );
             }
             if !self.notes.is_empty() {
@@ -171,11 +179,134 @@ impl ImportDialog {
     }
 }
 
+/// Nom d'une fiche dans les listes : « Martin Rush MH 6 Wash », « … (ma fiche) ».
+pub fn type_label(entry: &Entry) -> String {
+    match entry.origin {
+        Origin::User => format!("{} (ma fiche)", entry.display_name()),
+        _ => entry.display_name(),
+    }
+}
+
+/// « 1 canal », « 12 canaux ».
+pub fn channels(count: u16) -> String {
+    if count > 1 { format!("{count} canaux") } else { format!("{count} canal") }
+}
+
+/// Nombres de canaux des modes : « 4, 8 ou 12 canaux ».
+pub fn channel_counts(entry: &Entry) -> String {
+    let mut counts: Vec<u16> = entry.modes.iter().map(|m| m.channels).collect();
+    counts.sort_unstable();
+    counts.dedup();
+    let text: Vec<String> = counts.iter().map(u16::to_string).collect();
+    let text = match text.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} ou {last}", rest.join(", ")),
+    };
+    let plural = if counts.last().is_some_and(|&n| n > 1) { "canaux" } else { "canal" };
+    format!("{text} {plural}")
+}
+
+/// Choix d'une fiche dans la bibliothèque : liste déroulante avec un champ de recherche
+/// (constructeur, modèle, nombre de canaux). Seules les lignes visibles sont dessinées,
+/// la bibliothèque compte des centaines de fiches. Renvoie la réponse de la liste et
+/// `true` si le choix a changé.
+pub fn type_picker(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    library: &Library,
+    selected: &mut String,
+    width: f32,
+) -> (egui::Response, bool) {
+    let current = library.entry(selected).map(|e| type_label(e)).unwrap_or_else(|| "Choisir…".into());
+    let query_id = ui.make_persistent_id((id_salt, "recherche"));
+    let mut changed = false;
+    let combo = egui::ComboBox::from_id_salt(id_salt)
+        .width(width)
+        .selected_text(current)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            ui.set_min_width(width.max(320.0));
+            let mut query: String = ui.data(|d| d.get_temp(query_id)).unwrap_or_default();
+            let edit = ui
+                .horizontal(|ui| {
+                    let label = ui.label("Chercher");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut query)
+                            .id_salt((id_salt, "champ"))
+                            .desired_width(f32::INFINITY)
+                            .hint_text("constructeur, modèle, nombre de canaux"),
+                    )
+                    .labelled_by(label.id)
+                })
+                .inner;
+            if ui.memory(|m| m.focused().is_none()) {
+                edit.request_focus();
+            }
+            let results = library.search(&query);
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if enter && let Some(&first) = results.first() {
+                *selected = library.entries()[first].key.clone();
+                changed = true;
+                ui.close();
+            }
+            let count = match results.len() {
+                0 => "Aucune fiche".to_string(),
+                1 => "1 fiche".to_string(),
+                n => format!("{n} fiches"),
+            };
+            ui.label(RichText::new(count).size(11.5).color(theme::MUTED));
+            ui.separator();
+            let row_height = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, true]).show_rows(
+                ui,
+                row_height,
+                results.len(),
+                |ui, rows| {
+                    for &i in &results[rows] {
+                        let entry = &library.entries()[i];
+                        ui.horizontal(|ui| {
+                            let counts = channel_counts(entry);
+                            let response = ui
+                                .selectable_label(*selected == entry.key, type_label(entry))
+                                .on_hover_text(modes_text(entry));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(RichText::new(counts).size(11.0).color(theme::MUTED));
+                            });
+                            if response.clicked() {
+                                *selected = entry.key.clone();
+                                changed = true;
+                                ui.close();
+                            }
+                        });
+                    }
+                },
+            );
+            // Choix fait : la prochaine ouverture repart de la liste entière.
+            if changed {
+                query.clear();
+            }
+            ui.data_mut(|d| d.insert_temp(query_id, query));
+        });
+    (combo.response, changed)
+}
+
+fn modes_text(entry: &Entry) -> String {
+    let modes: Vec<String> = entry.modes.iter().map(|m| format!("{} : {} canaux", m.name, m.channels)).collect();
+    let origin = match entry.origin {
+        Origin::Ofl => "Open Fixture Library",
+        Origin::Folie => "Fiche de Folie",
+        Origin::User => "Votre bibliothèque",
+    };
+    format!("{}\n{}\n{origin}", entry.display_name(), modes.join("\n"))
+}
+
 /// Choix du fichier à importer.
 pub fn pick_file() -> Option<std::path::PathBuf> {
     rfd::FileDialog::new()
-        .add_filter("Fiche de projecteur (OFL, GDTF)", &["json", "gdtf"])
+        .add_filter("Fiche de projecteur (OFL, GDTF, QLC+)", &["json", "gdtf", "qxf"])
         .add_filter("Open Fixture Library", &["json"])
         .add_filter("GDTF", &["gdtf"])
+        .add_filter("QLC+", &["qxf"])
         .pick_file()
 }

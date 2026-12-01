@@ -33,10 +33,10 @@ const CREDITS: [(&str, &str, &str); 16] = [
     ("rosc", "OSC", "MIT ou Apache-2.0"),
     ("axum, tokio", "télécommande web", "MIT"),
     ("ureq", "recherche de fiches en ligne", "MIT ou Apache-2.0"),
-    ("roxmltree, zip", "import GDTF", "MIT"),
+    ("roxmltree, zip", "import GDTF et QLC+, bibliothèque", "MIT"),
     ("qrcodegen", "QR code", "MIT"),
     ("if-addrs", "adresses réseau", "MIT ou BSD-3-Clause"),
-    ("Open Fixture Library", "fiches de projecteurs", "MIT"),
+    ("Open Fixture Library", "bibliothèque de fiches livrée", "MIT"),
     ("BlenderDMX", "fiches GDTF d'essai", "GPL-3.0"),
     ("Inter", "police", "SIL OFL 1.1"),
     ("JetBrains Mono", "police à chasse fixe", "SIL OFL 1.1"),
@@ -58,7 +58,7 @@ impl FolieApp {
                 ui.add_space(8.0);
                 ui.label("Console lumière inspirée des standards de l'industrie.");
                 ui.label(
-                    RichText::new("DMX (Enttec USB Pro, Art-Net, sACN) · fiches OFL et GDTF · MIDI, MSC, timecode · OSC · sons")
+                    RichText::new("DMX (Enttec USB Pro, Art-Net, sACN) · fiches OFL, GDTF et QLC+ · MIDI, MSC, timecode · OSC · sons")
                         .size(12.0)
                         .color(theme::MUTED),
                 );
