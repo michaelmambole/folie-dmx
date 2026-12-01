@@ -23,7 +23,7 @@ const REVEAL_HINT: &str = if cfg!(target_os = "macos") {
 };
 
 /// Briques libres sur lesquelles repose Folie-DMX : (nom, rôle, licence).
-const CREDITS: [(&str, &str, &str); 16] = [
+const CREDITS: [(&str, &str, &str); 17] = [
     ("egui, eframe", "interface", "MIT ou Apache-2.0"),
     ("serialport", "Enttec USB Pro", "MPL-2.0"),
     ("cpal", "entrée et sortie audio", "Apache-2.0"),
@@ -37,6 +37,7 @@ const CREDITS: [(&str, &str, &str); 16] = [
     ("qrcodegen", "QR code", "MIT"),
     ("if-addrs", "adresses réseau", "MIT ou BSD-3-Clause"),
     ("Open Fixture Library", "bibliothèque de fiches livrée", "MIT"),
+    ("Q Light Controller Plus", "fiches converties", "Apache-2.0"),
     ("BlenderDMX", "fiches GDTF d'essai", "GPL-3.0"),
     ("Inter", "police", "SIL OFL 1.1"),
     ("JetBrains Mono", "police à chasse fixe", "SIL OFL 1.1"),

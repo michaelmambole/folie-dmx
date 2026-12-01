@@ -18,6 +18,8 @@ use crate::ofl;
 
 /// Nom de l'archive, dans la bibliothèque livrée comme dans celle de l'utilisateur.
 pub const ARCHIVE_FILE: &str = "ofl.zip";
+/// Fiches QLC+ converties, livrées avec Folie (même format).
+pub const QLC_ARCHIVE_FILE: &str = "qlcplus.zip";
 /// Index rangé dans l'archive.
 pub const INDEX_FILE: &str = "folie-index.json";
 const FORMAT: u32 = 1;

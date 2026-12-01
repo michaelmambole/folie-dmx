@@ -90,7 +90,7 @@ enchaînements, marqueurs qui lancent des cues, pré-écoute au casque.
 </td>
 <td valign="top">
 <img src="docs/manuel/captures/patch.png" alt="Patch">
-<b>Patch et fiches.</b> Toute la bibliothèque Open Fixture Library livrée, fiches génériques,
+<b>Patch et fiches.</b> Plus de 2 200 appareils livrés (Open Fixture Library et QLC+), fiches génériques,
 recherche par constructeur, modèle ou canaux, import GDTF et QLC+, éditeur de fiches.
 </td>
 </tr>
@@ -196,7 +196,8 @@ un autre port (8001 par exemple), sinon l'un des deux ne démarre pas.
 ## Bibliothèque de fiches
 
 Folie est livré avec **toute la bibliothèque [Open Fixture Library](https://open-fixture-library.org)**
-(651 appareils, `library/ofl.zip`) et des **fiches génériques** (gradateurs 8 et 16 bits,
+(651 appareils, `library/ofl.zip`), **1631 fiches de [QLC+](https://www.qlcplus.org)**
+converties pour les appareils absents d'OFL (`library/qlcplus.zip`), et des **fiches génériques** (gradateurs 8 et 16 bits,
 LED RGB, RGBW, RGBA, RGBWA+UV avec ou sans dimmer et strobe, CMY, lyres spot et wash),
 rangées sous le constructeur « Générique », en tête de liste. Dans le Patch, la liste
 **Type** se filtre en tapant un constructeur, un modèle ou un nombre de canaux
@@ -345,4 +346,5 @@ Voir [ROADMAP.md](ROADMAP.md) pour la suite.
 
 Folie-DMX est un logiciel libre, sous licence [GNU GPL v3](LICENSE) ou ultérieure.
 Les polices embarquées (Inter, JetBrains Mono) sont sous licence SIL OFL ; les fiches de
-projecteurs de `library/` viennent en grande partie d'Open Fixture Library (MIT, voir `library/README.md`).
+projecteurs de `library/` viennent en grande partie d'Open Fixture Library (MIT) et de Q Light Controller Plus
+(Apache 2.0, converties), voir `library/README.md`.

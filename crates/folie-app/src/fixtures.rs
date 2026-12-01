@@ -305,9 +305,22 @@ impl FixturesView {
                 ui.spinner();
                 ui.label(RichText::new("Téléchargement d'Open Fixture Library…").size(11.5).color(theme::MUTED));
             } else {
-                let ofl = library.ofl().map(|o| format!(", dont {} d'Open Fixture Library du {}", o.fixtures, french_date(&o.date)));
-                let text = format!("{} fiches{}", library.len(), ofl.unwrap_or_default());
-                ui.label(RichText::new(text).size(11.5).color(theme::MUTED));
+let ofl = library.ofl();
+                let text = match ofl {
+                    Some(o) => format!("{} fiches · OFL du {}", library.len(), french_date(&o.date)),
+                    None => format!("{} fiches", library.len()),
+                };
+                let mut detail = vec![format!("{} fiches en tout", library.len())];
+                if let Some(o) = ofl {
+                    let origin = if o.downloaded { "téléchargée" } else { "livrée avec Folie" };
+                    detail.push(format!("{} d'Open Fixture Library ({origin}, {})", o.fixtures, o.source));
+                }
+                let qlc = library.count(folie_fixture::Origin::Qlc);
+                if qlc > 0 {
+                    detail.push(format!("{qlc} de QLC+, converties (appareils absents d'OFL)"));
+                }
+                ui.add(egui::Label::new(RichText::new(text).size(11.5).color(theme::MUTED)).truncate())
+                    .on_hover_text(detail.join("\n"));
             }
         });
     }
@@ -374,7 +387,7 @@ impl FixturesView {
             ui.end_row();
 
             let label = ui.label(RichText::new("Mode").color(theme::MUTED));
-            let mode_label = |m: &folie_fixture::Mode| format!("{} ({} canaux)", m.name, m.footprint);
+            let mode_label = |m: &folie_fixture::Mode| format!("{} ({})", m.name, library_ui::channels(m.footprint));
             egui::ComboBox::from_id_salt("add_mode")
                 .width(combo_width)
                 .selected_text(mode_label(&fixture_type.modes[form.mode]))
@@ -429,7 +442,7 @@ impl FixturesView {
             let total = footprint as u32 * self.form.quantity;
             match &preview {
                 Ok(_) => {
-                    let text = format!("{} × {footprint} = {total} canaux", self.form.quantity);
+                    let text = format!("{} × {footprint} = {}", self.form.quantity, library_ui::channels(total.min(u16::MAX as u32) as u16));
                     ui.label(RichText::new(text).size(11.5).color(theme::MUTED));
                 }
                 Err(e) => {

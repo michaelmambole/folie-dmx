@@ -1619,13 +1619,13 @@ mod tests {
         let data = dir.path().join("donnees");
         let mut harness = harness(Storage::at(&data));
         harness.state_mut().fixtures_view.ofl_source = std::sync::Arc::new(FakeOfl);
-        harness.get_by_label_contains("d'Open Fixture Library du 26/11/2026");
+        harness.get_by_label_contains("fiches · OFL du 26/11/2026");
 
         harness.get_by_role_and_label(Role::ComboBox, "Type").click();
         harness.run_steps(2);
         let all = format!("{} fiches", harness.state().library.len());
         harness.get_by_label(&all); // tout est listé avant de chercher
-        harness.get_by_role_and_label(Role::TextInput, "Chercher").type_text("martin 14");
+        harness.get_by_role_and_label(Role::TextInput, "Chercher").type_text("martin mac 14");
         harness.run_steps(3);
         assert!(harness.query_by_label("Martin MAC Aura").is_some(), "14 canaux en mode Standard");
         assert!(harness.query_by_label("Martin MAC Viper Wash (DX)").is_none(), "pas de mode à 14 canaux");
@@ -1634,9 +1634,9 @@ mod tests {
             let window = image::imageops::crop_imm(&image, 990, 20, 720, 640).to_image();
             window.save(std::path::Path::new(&dir).join("patch-type-search.png")).expect("écriture de l'image");
         }
-        harness.get_by_label("Martin Rush MH 6 Wash").click();
+        harness.get_by_label("Martin MAC Aura").click();
         harness.run_steps(2);
-        assert_eq!(harness.state().fixtures_view.form.fixture_type, "martin/rush-mh-6-wash");
+        assert_eq!(harness.state().fixtures_view.form.fixture_type, "martin/mac-aura");
 
         harness.get_by_label("Mettre à jour la bibliothèque").click();
         until(&mut harness, |app| app.library.entry("acme/par-essai").is_some());
@@ -1705,6 +1705,9 @@ mod tests {
         harness.get_by_label("Convertie depuis QLC+");
         harness.get_by_label("3-Channel : 3 canaux");
         harness.get_by_label("Rangée sous eurolite/tha-100f-cob");
+        // L'appareil est déjà livré (fiches QLC+) : on choisit de le remplacer par sa fiche.
+        harness.get_by_label("Remplacer la fiche livrée avec Folie de même nom").click();
+        harness.run_steps(2);
         if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
             harness.render().expect("rendu").save(std::path::Path::new(&dir).join("import-qxf.png")).unwrap();
         }
@@ -1712,6 +1715,7 @@ mod tests {
         harness.run_steps(3);
         let fixture = harness.state().library.get("eurolite/tha-100f-cob").unwrap();
         assert_eq!(fixture.manufacturer, "Eurolite");
+        assert!(harness.state().library.is_user("eurolite/tha-100f-cob"));
         assert!(data.join("library/eurolite/tha-100f-cob.json").exists(), "rangée au format OFL");
     }
 

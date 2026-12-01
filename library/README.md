@@ -1,15 +1,17 @@
 # Bibliothèque de fixtures
 
 Fichiers au format [Open Fixture Library](https://open-fixture-library.org) (OFL),
-rangés par constructeur : `library/<constructeur>/<modèle>.json`. Trois sources, de la
+rangés par constructeur : `library/<constructeur>/<modèle>.json`. Quatre sources, de la
 moins prioritaire à la plus prioritaire :
 
-1. **`ofl.zip`** : toute la bibliothèque Open Fixture Library, copiée telle quelle à un
+1. **`qlcplus.zip`** : les fiches de [Q Light Controller Plus](https://www.qlcplus.org)
+   des appareils absents d'Open Fixture Library, converties au format OFL.
+2. **`ofl.zip`** : toute la bibliothèque Open Fixture Library, copiée telle quelle à un
    commit figé du dépôt officiel, avec un index (`folie-index.json`) que Folie lit au
    démarrage ; une fiche n'est ouverte que lorsqu'on s'en sert.
-2. **Les fiches de Folie** (dossiers ci-dessous) : elles remplacent la fiche OFL de même
+3. **Les fiches de Folie** (dossiers ci-dessous) : elles remplacent la fiche OFL de même
    clé.
-3. **La bibliothèque personnelle** de l'utilisateur (`library/` du dossier de données) :
+4. **La bibliothèque personnelle** de l'utilisateur (`library/` du dossier de données) :
    fiches importées ou modifiées, et l'archive OFL téléchargée par **Patch → Mettre à
    jour la bibliothèque** (utilisée si elle est plus récente que celle livrée).
 
@@ -20,6 +22,20 @@ récent). Le script fait passer chaque fiche par le lecteur de Folie : seules ce
 passent entrent dans l'archive, et [`ofl-rapport.md`](ofl-rapport.md) dit lesquelles sont
 écartées et pourquoi. Les anciennes clés qui renvoient vers une autre fiche (`redirectTo`)
 ne sont pas reprises.
+
+## Q Light Controller Plus (`qlcplus.zip`)
+
+Mise à jour avec `scripts/qlcplus-sync.sh`, après `scripts/ofl-sync.sh` (commit QLC+ noté
+dans le script). Chaque fiche `.qxf` est convertie au format OFL par Folie
+(`crates/folie-fixture/src/qxf.rs`) ; un appareil déjà dans OFL n'est pas repris (même
+constructeur et même modèle, sans tenir compte des espaces, tirets et majuscules). Les
+cellules (`Head`) des barres de LED ne sont pas reprises : chaque canal reste un paramètre
+de la fixture. Le bilan est dans [`qlcplus-rapport.md`](qlcplus-rapport.md).
+
+Ces fiches sont des **versions modifiées** (converties de format) des fiches de QLC+,
+distribuées sous licence Apache 2.0 : voir [`LICENSE-QLCPLUS.txt`](LICENSE-QLCPLUS.txt).
+Copyright de leurs auteurs respectifs (indiqués dans chaque fiche, champ `meta.authors`) et
+du projet Q Light Controller Plus (Massimo Callegari et contributeurs).
 
 ## Fiches de Folie
 

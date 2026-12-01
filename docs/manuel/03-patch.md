@@ -63,8 +63,11 @@ les cellules.
 Une **fiche** décrit un modèle de projecteur : ses modes, ses canaux et ce que fait chaque
 plage de valeurs. Folie lit le format libre d'**Open Fixture Library** (OFL).
 
-Trois sources s'additionnent, de la moins prioritaire à la plus prioritaire :
+Quatre sources s'additionnent, de la moins prioritaire à la plus prioritaire :
 
+- **QLC+** : 1631 fiches de Q Light Controller Plus, converties, pour les appareils absents
+  d'Open Fixture Library. Les cellules des barres de LED n'y sont pas reprises : pour
+  piloter une barre cellule par cellule, préférez une fiche OFL ou GDTF si elle existe ;
 - **Open Fixture Library**, livrée en entier avec Folie : 651 appareils de plus de cent
   constructeurs, dans leur version du 26 novembre 2026 ;
 - **les fiches de Folie** : les **fiches génériques** (ci-dessous) et quelques appareils
@@ -79,7 +82,8 @@ Une fiche personnelle qui porte la même clé qu'une fiche livrée la **remplace
 ainsi qu'on corrige une fiche.
 
 Sous le formulaire d'ajout, Folie indique le nombre de fiches et la date de la copie
-d'OFL utilisée.
+d'OFL utilisée ; au survol, le détail par origine. Dans la liste **Type**, le survol d'un
+appareil dit aussi d'où vient sa fiche.
 
 ### Les fiches génériques
 

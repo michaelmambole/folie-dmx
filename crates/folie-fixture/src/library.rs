@@ -3,13 +3,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::FixtureType;
-use crate::archive::{ARCHIVE_FILE, Archive, ModeSummary};
+use crate::archive::{ARCHIVE_FILE, Archive, ModeSummary, QLC_ARCHIVE_FILE};
 use crate::ofl;
 
 /// D'où vient une fiche. Une fiche de Folie remplace la fiche OFL de même clé, une fiche
 /// de l'utilisateur remplace les deux.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Origin {
+    /// Fiche de Q Light Controller Plus convertie, pour un appareil absent d'OFL
+    /// (`qlcplus.zip`, livrée avec Folie).
+    Qlc,
     /// Open Fixture Library, lue dans l'archive.
     Ofl,
     /// Écrite pour Folie, livrée avec lui (`library/<constructeur>/<modèle>.json`).
@@ -149,6 +152,15 @@ impl Library {
         let user = user.filter(|dir| dir.is_dir());
         let mut by_key: BTreeMap<String, Entry> = BTreeMap::new();
 
+        // Fiches QLC+ converties : les moins prioritaires.
+        let qlc_path = builtin.join(QLC_ARCHIVE_FILE);
+        if qlc_path.is_file() {
+            match Archive::open_file(&qlc_path) {
+                Ok(archive) => add_archive(Arc::new(archive), Origin::Qlc, &mut by_key),
+                Err(message) => errors.push(LoadError { path: qlc_path, message }),
+            }
+        }
+
         let mut ofl = None;
         let mut archives = Vec::new();
         for (dir, downloaded) in [(Some(builtin), false), (user, true)] {
@@ -161,27 +173,7 @@ impl Library {
         // La plus récente ; à date égale, celle de l'utilisateur.
         if let Some((archive, downloaded)) = archives.into_iter().max_by(|a, b| a.0.index.date.cmp(&b.0.index.date)) {
             let archive = Arc::new(archive);
-            for item in &archive.index.fixtures {
-                let manufacturer_key = item.key.split('/').next().unwrap_or_default();
-                let manufacturer = archive
-                    .index
-                    .manufacturers
-                    .get(manufacturer_key)
-                    .cloned()
-                    .unwrap_or_else(|| manufacturer_name(manufacturer_key));
-                let entry = Entry {
-                    key: item.key.clone(),
-                    search: search_text(&manufacturer, &item.name, ""),
-                    manufacturer,
-                    name: item.name.clone(),
-                    categories: item.categories.clone(),
-                    modes: item.modes.clone(),
-                    origin: Origin::Ofl,
-                    archive: Some(archive.clone()),
-                    fixture: OnceLock::new(),
-                };
-                by_key.insert(item.key.clone(), entry);
-            }
+            add_archive(archive.clone(), Origin::Ofl, &mut by_key);
             ofl = Some(OflInfo {
                 source: archive.index.source.clone(),
                 date: archive.index.date.clone(),
@@ -233,6 +225,11 @@ impl Library {
         self.entry(key).is_some_and(|e| e.origin == Origin::User)
     }
 
+    /// Nombre de fiches d'une origine.
+    pub fn count(&self, origin: Origin) -> usize {
+        self.entries.iter().filter(|e| e.origin == origin).count()
+    }
+
     /// Archive OFL utilisée, s'il y en a une.
     pub fn ofl(&self) -> Option<&OflInfo> {
         self.ofl.as_ref()
@@ -247,6 +244,31 @@ impl Library {
     /// La fiche complète (lue à la première demande ; `None` si elle est illisible).
     pub fn get(&self, key: &str) -> Option<&Arc<FixtureType>> {
         self.entry(key)?.fixture().ok()
+    }
+}
+
+/// Fiches d'une archive, lues à la demande.
+fn add_archive(archive: Arc<Archive>, origin: Origin, by_key: &mut BTreeMap<String, Entry>) {
+    for item in &archive.index.fixtures {
+        let manufacturer_key = item.key.split('/').next().unwrap_or_default();
+        let manufacturer = archive
+            .index
+            .manufacturers
+            .get(manufacturer_key)
+            .cloned()
+            .unwrap_or_else(|| manufacturer_name(manufacturer_key));
+        let entry = Entry {
+            key: item.key.clone(),
+            search: search_text(&manufacturer, &item.name, ""),
+            manufacturer,
+            name: item.name.clone(),
+            categories: item.categories.clone(),
+            modes: item.modes.clone(),
+            origin,
+            archive: Some(archive.clone()),
+            fixture: OnceLock::new(),
+        };
+        by_key.insert(item.key.clone(), entry);
     }
 }
 
@@ -407,6 +429,42 @@ mod tests {
             count += 1;
         }
         assert!(count > 600);
+    }
+
+    /// Chaque fiche QLC+ convertie livrée se lit, et aucune ne double une fiche d'OFL.
+    #[test]
+    fn every_bundled_qlcplus_fixture_loads() {
+        let library = project_library();
+        let mut count = 0;
+        for entry in library.entries().iter().filter(|e| e.origin == Origin::Qlc) {
+            let fixture = entry.fixture().unwrap_or_else(|e| panic!("{} : {e}", entry.key));
+            assert!(!fixture.modes.is_empty());
+            count += 1;
+        }
+        assert!(count > 1500, "{count}");
+        assert_eq!(count, library.count(Origin::Qlc));
+        let qlc = library.entry("eurolite/tha-100f-cob").expect("appareil absent d'OFL");
+        assert_eq!((qlc.origin, qlc.manufacturer.as_str()), (Origin::Qlc, "Eurolite"));
+    }
+
+    /// Une fiche OFL remplace la fiche QLC+ de même clé.
+    #[test]
+    fn ofl_wins_over_qlcplus() {
+        let builtin = scratch("qlc-priority");
+        std::fs::create_dir_all(&builtin).unwrap();
+        let par = std::fs::read_to_string(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../library/generique/led-rgb.json")))
+            .unwrap();
+        let files = |name: &str| vec![("acme/par.json".to_string(), par.replacen("LED RGB", name, 1))];
+        let (qlc, _) = crate::archive::pack(files("Par QLC"), "qlc", "2026-01-01").unwrap();
+        let (ofl, _) = crate::archive::pack(files("Par OFL"), "ofl", "2026-01-01").unwrap();
+        std::fs::write(builtin.join(crate::archive::QLC_ARCHIVE_FILE), qlc).unwrap();
+        let (library, errors) = Library::load_dir(&builtin);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(library.entry("acme/par").unwrap().origin, Origin::Qlc);
+        std::fs::write(builtin.join(ARCHIVE_FILE), ofl).unwrap();
+        let (library, _) = Library::load_dir(&builtin);
+        assert_eq!(library.get("acme/par").unwrap().name, "Par OFL");
+        let _ = std::fs::remove_dir_all(&builtin);
     }
 
     /// Fiches de Folie prioritaires sur OFL ; « Générique » en tête de liste.

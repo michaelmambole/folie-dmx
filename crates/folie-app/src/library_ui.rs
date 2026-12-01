@@ -224,6 +224,7 @@ pub fn type_picker(
     let combo = egui::ComboBox::from_id_salt(id_salt)
         .width(width)
         .selected_text(current)
+        .height(440.0)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
             ui.set_min_width(width.max(320.0));
@@ -294,6 +295,7 @@ pub fn type_picker(
 fn modes_text(entry: &Entry) -> String {
     let modes: Vec<String> = entry.modes.iter().map(|m| format!("{} : {} canaux", m.name, m.channels)).collect();
     let origin = match entry.origin {
+        Origin::Qlc => "Q Light Controller Plus (convertie)",
         Origin::Ofl => "Open Fixture Library",
         Origin::Folie => "Fiche de Folie",
         Origin::User => "Votre bibliothèque",
