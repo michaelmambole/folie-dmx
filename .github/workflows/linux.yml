@@ -52,6 +52,8 @@ jobs:
       # Les tests d'interface (egui_kittest) ne dessinent rien sauf quand on demande des
       # captures (FOLIE_UI_CAPTURE, FOLIE_MANUAL_CAPTURES) : ils passent sans écran.
       - name: Tests
+        # Un test bloqué ne doit pas occuper la machine six heures.
+        timeout-minutes: 40
         run: cargo test --workspace --locked
 
       - name: AppImage et .deb

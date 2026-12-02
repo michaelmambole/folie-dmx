@@ -73,7 +73,7 @@ pub trait ControlLink: Send + 'static {
     fn control_out(&mut self, request: &ControlWrite) -> Result<(), OutputError>;
 }
 
-impl ControlLink for rusb::DeviceHandle<rusb::GlobalContext> {
+impl ControlLink for rusb::DeviceHandle<rusb::Context> {
     fn control_out(&mut self, r: &ControlWrite) -> Result<(), OutputError> {
         let written = self.write_control(r.request_type, r.request, r.value, r.index, r.data, TIMEOUT)?;
         if written != r.data.len() {
@@ -125,9 +125,13 @@ fn is_udmx(product: Option<&str>) -> bool {
     product.is_none_or(|p| p.to_ascii_lowercase().contains("udmx"))
 }
 
-fn matching_devices() -> Result<Vec<(rusb::Device<rusb::GlobalContext>, UdmxCandidate)>, OutputError> {
+fn matching_devices() -> Result<Vec<(rusb::Device<rusb::Context>, UdmxCandidate)>, OutputError> {
     let mut found = Vec::new();
-    for device in rusb::devices()?.iter() {
+    // Contexte propre plutôt que le contexte global de rusb, qui panique si libusb ne
+    // s'initialise pas (pas d'accès USB : conteneur, droits manquants).
+    use rusb::UsbContext;
+    let context = rusb::Context::new()?;
+    for device in context.devices()?.iter() {
         let Ok(desc) = device.device_descriptor() else { continue };
         if desc.vendor_id() != VENDOR_ID || desc.product_id() != PRODUCT_ID {
             continue;
@@ -154,7 +158,7 @@ pub fn find() -> Vec<UdmxCandidate> {
     }
 }
 
-fn open_first() -> Result<rusb::DeviceHandle<rusb::GlobalContext>, OutputError> {
+fn open_first() -> Result<rusb::DeviceHandle<rusb::Context>, OutputError> {
     let (device, _) = matching_devices()?.into_iter().next().ok_or(OutputError::Disconnected)?;
     Ok(device.open()?)
 }

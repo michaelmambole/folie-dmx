@@ -4379,6 +4379,10 @@ mod tests {
 
         // Un téléphone : il change de page d'executors, la console suit et le lui renvoie.
         let (mut phone, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/ws?pin={pin}")).expect("connexion");
+        // Lecture bornée : l'état n'est publié que si l'interface avance (machine lente, CI ARM).
+        if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = phone.get_mut() {
+            tcp.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        }
         phone.send(tungstenite::Message::text(r#"{"type":"page","page":2}"#)).unwrap();
         for _ in 0..50 {
             settle(&mut harness);
@@ -4387,14 +4391,7 @@ mod tests {
             }
         }
         assert_eq!(harness.state().console.page(), 2);
-        let state = loop {
-            let message = phone.read().unwrap();
-            let Ok(text) = message.to_text() else { continue };
-            let json: serde_json::Value = serde_json::from_str(text).unwrap();
-            if json["type"] == "state" && json["page"] == 2 {
-                break json;
-            }
-        };
+        let state = phone_state(&mut phone, &mut harness, |json| json["page"] == 2);
         assert_eq!(state["show"], "Sans titre");
         settle(&mut harness);
         harness.get_by_label("Télécommande · 1");
@@ -4413,14 +4410,9 @@ mod tests {
         settle(&mut harness);
         assert!(Storage::at(dir.path()).remote().playback_sounds);
         assert_eq!(harness.state().remote.as_ref().unwrap().port(), port);
-        let state = loop {
-            let message = phone.read().unwrap();
-            let Ok(text) = message.to_text() else { continue };
-            let json: serde_json::Value = serde_json::from_str(text).unwrap();
-            if json["type"] == "state" && json["playback_sounds"] == true && json["sounds"][0]["duration"].is_number() {
-                break json;
-            }
-        };
+        let state = phone_state(&mut phone, &mut harness, |json| {
+            json["playback_sounds"] == true && json["sounds"][0]["duration"].is_number()
+        });
         assert_eq!(state["sounds"][0]["name"], "pluie");
         assert!((state["sounds"][0]["duration"].as_f64().unwrap() - 1.0).abs() < 0.05);
 
@@ -4429,8 +4421,40 @@ mod tests {
         settle(&mut harness);
         assert!(harness.state().remote.is_none());
         assert!(!Storage::at(dir.path()).remote().enabled);
-        let closed = (0..20).any(|_| phone.read().is_err());
+        let closed = (0..100).any(|_| match phone.read() {
+            Err(tungstenite::Error::Io(err)) if is_timeout(&err) => false,
+            Err(_) => true,
+            Ok(_) => false,
+        });
         assert!(closed, "téléphone déconnecté");
+    }
+
+    fn is_timeout(err: &std::io::Error) -> bool {
+        matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+    }
+
+    /// Attend un message d'état qui vérifie `wanted`, en faisant avancer l'interface entre
+    /// deux lectures ; échoue au bout de 30 s au lieu de bloquer.
+    fn phone_state<S: std::io::Read + std::io::Write>(
+        phone: &mut tungstenite::WebSocket<S>,
+        harness: &mut Harness<'_, FolieApp>,
+        wanted: impl Fn(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
+            match phone.read() {
+                Ok(message) => {
+                    let Ok(text) = message.to_text() else { continue };
+                    let json: serde_json::Value = serde_json::from_str(text).unwrap();
+                    if json["type"] == "state" && wanted(&json) {
+                        return json;
+                    }
+                }
+                Err(tungstenite::Error::Io(err)) if is_timeout(&err) => settle(harness),
+                Err(err) => panic!("télécommande : {err}"),
+            }
+        }
+        panic!("pas d'état attendu au bout de 30 s");
     }
 
     #[test]
