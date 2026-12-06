@@ -108,6 +108,7 @@ impl Capture {
         let workspace = Workspace {
             main: Placement::default(),
             windows: vec![WindowState { kind, placement: Placement::at_size(CORNER, size), preset_family: None }],
+            closed: Default::default(),
         };
         self.app().windows = WindowsState::new(Some(workspace), Default::default());
         self.park_mouse();

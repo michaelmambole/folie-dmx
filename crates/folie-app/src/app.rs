@@ -419,6 +419,8 @@ impl FolieApp {
         }
         #[cfg(all(target_os = "macos", not(test)))]
         file::route_quit_to_main_window(cc);
+        #[cfg(all(target_os = "macos", not(test)))]
+        file::dark_title_bars();
         app.startup();
         app
     }
@@ -949,6 +951,7 @@ mod tests {
                 window(WindowKind::Groups, 1520.0, 40.0, 340.0, 360.0),
                 window(WindowKind::Presets, 1520.0, 430.0, 340.0, 420.0),
             ],
+            closed: Default::default(),
         }
     }
 
@@ -1359,6 +1362,7 @@ mod tests {
         let workspace = Workspace {
             main: Placement::default(),
             windows: vec![window(WindowKind::Patch, 40.0, 580.0), window(WindowKind::Fixtures, 680.0, 480.0)],
+            closed: Default::default(),
         };
         harness_with(Storage::disabled(), workspace, egui::vec2(1960.0, 1200.0))
     }

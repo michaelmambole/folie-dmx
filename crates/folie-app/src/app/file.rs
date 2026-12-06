@@ -552,3 +552,16 @@ pub(super) fn route_quit_to_main_window(cc: &eframe::CreationContext<'_>) {
         }
     }
 }
+
+/// Apparence sombre pour toute l'application : les fenêtres naissent avec une barre de
+/// titre sombre, au lieu de s'afficher claires avant de recevoir le thème.
+#[cfg(all(target_os = "macos", not(test)))]
+pub(super) fn dark_title_bars() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSAppearance, NSAppearanceNameDarkAqua, NSApplication};
+
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    // SAFETY : nom d'apparence système, lu sur le fil principal.
+    let appearance = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
+    NSApplication::sharedApplication(mtm).setAppearance(appearance.as_deref());
+}

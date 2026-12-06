@@ -64,6 +64,7 @@ impl WindowsState {
             window.placement = screens::rescue(window.placement, displays, index + 1);
         }
         workspace.main = screens::rescue(workspace.main, displays, 0);
+        workspace.remember_from(&self.workspace);
         self.spawn = workspace.windows.iter().map(|w| (w.kind, w.placement)).collect();
         self.pending_main = Some(workspace.main);
         self.workspace = workspace;
@@ -119,10 +120,15 @@ impl WindowsState {
         }
     }
 
+    /// Ouvre la fenêtre à sa dernière place (ramenée si son écran a disparu).
     pub(super) fn open(&mut self, kind: WindowKind) {
         if !self.workspace.is_open(kind) {
             self.workspace.open(kind);
-            self.spawn.entry(kind).or_default();
+            let index = self.workspace.windows.len();
+            if let Some(window) = self.workspace.window_mut(kind) {
+                window.placement = screens::rescue(window.placement, &screens::displays(), index);
+                self.spawn.insert(kind, window.placement);
+            }
         }
     }
 }
@@ -191,14 +197,17 @@ pub(super) fn viewport_id(kind: WindowKind) -> ViewportId {
     ViewportId::from_hash_of(("folie-window", kind))
 }
 
-fn builder(kind: WindowKind, placement: &Placement) -> ViewportBuilder {
+/// `title_bar` : hauteur de la barre de titre, à ajouter à la création d'une fenêtre sur macOS,
+/// où la position demandée à la création est celle du contenu et non du cadre. egui replace
+/// ensuite le cadre à la position enregistrée : sans ce décalage, la fenêtre sauterait.
+fn builder(kind: WindowKind, placement: &Placement, title_bar: f32) -> ViewportBuilder {
     let mut builder = ViewportBuilder::default()
         .with_title(format!("{} — Folie-DMX", kind.title()))
         .with_inner_size(placement.size().unwrap_or_else(|| kind.default_size()))
         .with_min_inner_size([280.0, 200.0])
         .with_fullscreen(placement.fullscreen);
     if let Some(position) = placement.position() {
-        builder = builder.with_position(position);
+        builder = builder.with_position(position + egui::vec2(0.0, title_bar));
     }
     builder
 }
@@ -454,6 +463,14 @@ impl FolieApp {
                 None => return, // taille d'écran encore inconnue : on attend l'image suivante
             }
         }
+        // Hauteur de la barre de titre, relevée sur la fenêtre principale (hors plein écran).
+        let title_bar = ctx.input(|i| {
+            let info = i.viewport();
+            match (info.outer_rect, info.inner_rect, info.fullscreen) {
+                (Some(outer), Some(inner), Some(false) | None) => (inner.min.y - outer.min.y).clamp(0.0, 60.0),
+                _ => 0.0,
+            }
+        });
         let kinds: Vec<WindowKind> = self.windows.workspace.windows.iter().map(|w| w.kind).collect();
         self.windows.created.retain(|k| kinds.contains(k));
         for kind in kinds {
@@ -476,11 +493,13 @@ impl FolieApp {
                 }
                 window.show(ctx, |ui| self.window_contents(ui, kind));
             } else {
-                if self.windows.created.insert(kind) {
+                let creating = self.windows.created.insert(kind);
+                if creating {
                     ctx.send_viewport_cmd_to(id, ViewportCommand::SetTheme(egui::SystemTheme::Dark));
                     ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
                 }
-                ctx.show_viewport_immediate(id, builder(kind, &spawn), |ui, _| {
+                let title_bar = if creating && cfg!(target_os = "macos") { title_bar } else { 0.0 };
+                ctx.show_viewport_immediate(id, builder(kind, &spawn, title_bar), |ui, _| {
                     let ctx = ui.ctx().clone();
                     self.global_shortcuts(&ctx);
                     if ctx.input(|i| i.viewport().close_requested()) {

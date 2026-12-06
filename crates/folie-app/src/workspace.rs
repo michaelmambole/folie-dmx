@@ -178,6 +178,9 @@ pub struct Workspace {
     /// Fenêtres ouvertes, dans l'ordre d'ouverture.
     #[serde(default)]
     pub windows: Vec<WindowState>,
+    /// Fenêtres fermées : leur dernier placement, pour qu'elles rouvrent où on les avait laissées.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub closed: std::collections::BTreeMap<WindowKind, WindowState>,
 }
 
 impl Workspace {
@@ -187,21 +190,37 @@ impl Workspace {
             .into_iter()
             .map(WindowState::new)
             .collect();
-        Self { main: Placement::default(), windows }
+        Self { main: Placement::default(), windows, closed: Default::default() }
     }
 
     pub fn is_open(&self, kind: WindowKind) -> bool {
         self.windows.iter().any(|w| w.kind == kind)
     }
 
+    /// Ouvre la fenêtre, à sa dernière place si elle a déjà été ouverte.
     pub fn open(&mut self, kind: WindowKind) {
         if !self.is_open(kind) {
-            self.windows.push(WindowState::new(kind));
+            let window = self.closed.remove(&kind).unwrap_or_else(|| WindowState::new(kind));
+            self.windows.push(window);
         }
     }
 
+    /// Ferme la fenêtre en gardant son placement pour la prochaine ouverture.
     pub fn close(&mut self, kind: WindowKind) {
-        self.windows.retain(|w| w.kind != kind);
+        if let Some(index) = self.windows.iter().position(|w| w.kind == kind) {
+            let window = self.windows.remove(index);
+            self.closed.insert(kind, window);
+        }
+    }
+
+    /// Adopte les fenêtres d'une disposition, en gardant le souvenir des autres.
+    pub fn remember_from(&mut self, previous: &Workspace) {
+        // Le souvenir le plus récent l'emporte sur celui enregistré avec la disposition.
+        let mut closed = std::mem::take(&mut self.closed);
+        closed.extend(previous.closed.iter().map(|(kind, w)| (*kind, w.clone())));
+        closed.extend(previous.windows.iter().map(|w| (w.kind, w.clone())));
+        closed.retain(|kind, _| !self.is_open(*kind));
+        self.closed = closed;
     }
 
     pub fn window_mut(&mut self, kind: WindowKind) -> Option<&mut WindowState> {
@@ -242,6 +261,24 @@ mod tests {
         let back: Workspace = serde_json::from_str(&json).unwrap();
         assert_eq!(back, workspace);
         assert_eq!(back.windows[2].family(), FeatureGroup::Position);
+        // Fermée puis rouverte : à sa dernière place, avec ses réglages.
+        let placement = Placement::at_size(egui::pos2(900.0, 120.0), egui::vec2(500.0, 300.0));
+        workspace.window_mut(WindowKind::Presets).unwrap().placement = placement;
+        workspace.close(WindowKind::Presets);
+        assert!(!workspace.is_open(WindowKind::Presets));
+        let json = serde_json::to_string(&workspace).unwrap();
+        let mut back: Workspace = serde_json::from_str(&json).unwrap();
+        back.open(WindowKind::Presets);
+        let reopened = back.window_mut(WindowKind::Presets).unwrap();
+        assert_eq!(reopened.placement, placement, "le placement survit à la fermeture et au redémarrage");
+        assert_eq!(reopened.family(), FeatureGroup::Position);
+        assert!(!back.closed.contains_key(&WindowKind::Presets));
+        // Une disposition rappelée ne fait pas oublier les fenêtres qu'elle n'ouvre pas.
+        let mut layout = Workspace::default();
+        layout.open(WindowKind::Patch);
+        layout.remember_from(&back);
+        assert_eq!(layout.closed[&WindowKind::Presets].placement, placement);
+        assert!(!layout.closed.contains_key(&WindowKind::Patch));
         // Un fichier ancien ou incomplet reste lisible.
         assert_eq!(serde_json::from_str::<Workspace>("{}").unwrap(), Workspace::default());
     }
