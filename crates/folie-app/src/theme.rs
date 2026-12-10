@@ -235,7 +235,7 @@ pub fn legend(ui: &mut egui::Ui) {
 /// Touche de jeu de la barre du haut (STORE, CLEAR, BLACKOUT) : capitales, cadre coloré.
 pub fn key_button(text: &str, stroke: Color32, fill: Color32, color: Color32) -> egui::Button<'_> {
     let text = egui::RichText::new(text).family(medium()).size(12.5).extra_letter_spacing(0.6).color(color);
-    egui::Button::new(text).fill(fill).stroke(Stroke::new(1.0, stroke)).min_size(egui::vec2(78.0, 26.0))
+    egui::Button::new(text).fill(fill).stroke(Stroke::new(1.0, stroke)).min_size(egui::vec2(70.0, 26.0))
 }
 
 /// Pastille d'état de la barre du haut : un point (vert actif, rouge en erreur, gris

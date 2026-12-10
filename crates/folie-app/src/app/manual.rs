@@ -178,8 +178,12 @@ impl Capture {
     }
 
     /// La barre du haut, sur toute la largeur.
+    /// La barre du haut entière : dans une fenêtre étroite, les touches de jeu passent sur
+    /// une seconde ligne, qu'il faut garder aussi.
     fn save_top_bar(&mut self, name: &str) {
-        self.save(name, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.size.x, 46.0)));
+        let keys = self.harness.get_all_by_label("STORE").next().map(|n| n.rect().max.y + 8.0);
+        let height = keys.unwrap_or(46.0).max(46.0);
+        self.save(name, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.size.x, height)));
     }
 
     fn click(&mut self, label: &str) {

@@ -681,6 +681,8 @@ impl FolieApp {
 
     /// STORE, CLEAR, BLIND et BLACKOUT : les touches qu'on joue, au centre.
     fn play_keys(&mut self, ui: &mut egui::Ui) {
+        // Serré : la barre doit tenir sur une ligne dès 1440 points (MacBook Air 13 pouces).
+        ui.spacing_mut().item_spacing.x = 6.0;
         crate::pools::store_key(ui, &mut self.store_armed);
         let clear_help = "Vide le programmer : fixtures à leurs valeurs par défaut, canaux forcés relâchés";
         if ui.add(theme::key_button("CLEAR", theme::LINE, theme::SURFACE_2, theme::TEXT)).on_hover_text(clear_help).clicked() {
@@ -745,7 +747,7 @@ impl FolieApp {
         let response = ui
             .scope(|ui| {
                 ui.visuals_mut().selection.bg_fill = color.gamma_multiply(0.8);
-                ui.spacing_mut().slider_width = 90.0;
+                ui.spacing_mut().slider_width = 70.0;
                 ui.add(egui::Slider::new(&mut percent, 0.0..=100.0).show_value(false).trailing_fill(true))
             })
             .inner
@@ -1583,6 +1585,20 @@ mod tests {
     }
 
     /// Fenêtre étroite : les touches de jeu ne recouvrent ni les menus ni les états.
+    /// Sur un écran de 1440 points (MacBook Air 13 pouces), les touches de jeu restent sur
+    /// la ligne des menus : la barre du haut ne prend pas deux lignes.
+    #[test]
+    fn top_bar_fits_on_one_line_on_a_laptop() {
+        let mut workspace = test_workspace();
+        workspace.windows.clear();
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(1440.0, 900.0));
+        harness.run_steps(3);
+        let rect = |label: &str| harness.get_all_by_label(label).next().unwrap().rect();
+        let (store, go, menus) = (rect("STORE"), rect("GO"), rect("Fenêtres"));
+        assert!(store.center().y - menus.center().y < 4.0, "STORE sur la ligne des menus : {store:?} / {menus:?}");
+        assert!(go.center().y - menus.center().y < 4.0, "GO aussi : {go:?}");
+    }
+
     #[test]
     fn top_bar_keys_never_overlap_in_a_narrow_window() {
         for width in [1960.0, 1000.0, 760.0] {

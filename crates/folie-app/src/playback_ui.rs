@@ -1465,13 +1465,13 @@ pub fn main_go(ui: &mut egui::Ui, console: &mut Console, with_name: bool) -> Act
                 // Un écart du côté de GO : on ne fige pas la scène en visant GO.
                 let rtl = ui.layout().prefer_right_to_left();
                 if rtl {
-                    ui.add_space(14.0);
+                    ui.add_space(10.0);
                 }
                 if ui.add(button).on_hover_text(help).clicked() {
                     action = Some(console.pause(Some(executor)));
                 }
                 if !rtl {
-                    ui.add_space(14.0);
+                    ui.add_space(10.0);
                 }
             }
             Piece::Go => {
