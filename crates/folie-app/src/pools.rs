@@ -188,7 +188,10 @@ impl PoolsView {
             .iter()
             .filter(|((f, _), _)| *f == current)
             .map(|((_, n), p)| {
-                let contained: BTreeSet<FixtureId> = p.values.keys().copied().collect();
+                // Fixtures que le preset atteint : les siennes, plus celles de la sélection
+                // qui en prennent les valeurs par leur type ou leurs attributs.
+                let mut contained: BTreeSet<FixtureId> = p.values.keys().copied().collect();
+                contained.extend(selected.iter().filter(|id| p.reach(&console.show.patch, **id).is_some()));
                 let color = (current == FeatureGroup::Color)
                     .then(|| folie_control::preset_color(p, &console.show.patch))
                     .flatten()

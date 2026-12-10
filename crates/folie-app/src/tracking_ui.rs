@@ -184,7 +184,7 @@ fn cell_menu(
     ui.label(RichText::new(format!("{} · fixture {} · cue {number}", row.parameter, row.fixture)).family(theme::medium()));
     let own = cell.changed_here(index);
     let preset_value = |family: FeatureGroup, n: u32| {
-        console.show.presets.get(&(family, n)).and_then(|p| p.values.get(&row.fixture)?.get(&row.parameter).copied())
+        console.show.presets.get(&(family, n)).and_then(|p| p.value_for(&console.show.patch, row.fixture, &row.parameter))
     };
     let (status, current, current_preset) = match cell.value {
         TrackedValue::Held { value, origin } => {
@@ -218,7 +218,7 @@ fn cell_menu(
             .show
             .presets
             .iter()
-            .filter(|((f, _), p)| *f == family && p.values.get(&row.fixture).is_some_and(|v| v.contains_key(&row.parameter)))
+            .filter(|((f, _), p)| *f == family && p.value_for(&console.show.patch, row.fixture, &row.parameter).is_some())
             .map(|((_, n), p)| (*n, p.name.clone()))
             .collect();
         if !presets.is_empty() {

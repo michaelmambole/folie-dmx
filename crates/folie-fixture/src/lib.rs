@@ -17,4 +17,4 @@ pub mod qxf;
 
 pub use library::{Entry, Library, Origin};
 pub use model::{Attribute, Capability, CapabilityKind, FeatureGroup, FixtureType, Mode, Parameter};
-pub use patch::{FixtureId, ParamKey, Patch, PatchError, PatchedFixture, Target};
+pub use patch::{FixtureId, Orientation, ParamKey, Patch, PatchError, PatchedFixture, Target};

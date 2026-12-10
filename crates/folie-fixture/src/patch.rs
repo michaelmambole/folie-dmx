@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use folie_dmx::{CHANNELS_PER_UNIVERSE, Universe};
@@ -110,10 +110,39 @@ pub enum PatchError {
     NotPatched(FixtureId),
 }
 
+/// Montage d'un projecteur asservi : corrections faites à la sortie. Le programmer, les
+/// presets et les cues gardent les valeurs d'un appareil posé droit ; c'est le pan et le
+/// tilt vus par l'utilisateur qui sont inversés, puis échangés.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Orientation {
+    pub invert_pan: bool,
+    pub invert_tilt: bool,
+    /// Le pan pilote le moteur de tilt et inversement (appareil monté sur le côté).
+    pub swap_pan_tilt: bool,
+}
+
+impl Orientation {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Valeur logique, inversée si le montage le demande.
+    fn logical(&self, attribute: &crate::Attribute, value: u16) -> u16 {
+        let inverted = match attribute {
+            crate::Attribute::Pan => self.invert_pan,
+            crate::Attribute::Tilt => self.invert_tilt,
+            _ => false,
+        };
+        if inverted { u16::MAX - value } else { value }
+    }
+}
+
 /// Liste des fixtures patchées, triée par numéro.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Patch {
     fixtures: Vec<PatchedFixture>,
+    /// Montages autres que « posé droit ».
+    orientations: BTreeMap<FixtureId, Orientation>,
 }
 
 impl Patch {
@@ -123,6 +152,20 @@ impl Patch {
 
     pub fn get(&self, id: FixtureId) -> Option<&PatchedFixture> {
         self.fixtures.binary_search_by_key(&id, |f| f.id).ok().map(|i| &self.fixtures[i])
+    }
+
+    pub fn orientation(&self, id: FixtureId) -> Orientation {
+        self.orientations.get(&id).copied().unwrap_or_default()
+    }
+
+    pub fn set_orientation(&mut self, id: FixtureId, orientation: Orientation) -> Result<(), PatchError> {
+        self.get(id).ok_or(PatchError::NotPatched(id))?;
+        if orientation.is_default() {
+            self.orientations.remove(&id);
+        } else {
+            self.orientations.insert(id, orientation);
+        }
+        Ok(())
     }
 
     pub fn add(&mut self, fixture: PatchedFixture) -> Result<(), PatchError> {
@@ -187,6 +230,7 @@ impl Patch {
 
     pub fn remove(&mut self, id: FixtureId) -> Option<PatchedFixture> {
         let index = self.fixtures.binary_search_by_key(&id, |f| f.id).ok()?;
+        self.orientations.remove(&id);
         Some(self.fixtures.remove(index))
     }
 
@@ -216,32 +260,44 @@ impl Patch {
     /// Comme [`Patch::render`], mais n'écrit que les paramètres présents dans `values` :
     /// les autres canaux gardent ce qu'ils avaient (0 dans un univers vide).
     pub fn render_only(&self, values: &HashMap<ParamKey, u16>, universes: &mut [Universe]) {
-        for fixture in &self.fixtures {
-            let Some(universe) = universes.get_mut(fixture.universe) else { continue };
-            let start = fixture.address as usize - 1;
-            let dmx = &mut universe.as_mut_slice()[start..];
-            for (index, parameter) in fixture.mode().parameters.iter().enumerate() {
-                if let Some(value) = values.get(&ParamKey { fixture: fixture.id, parameter: index }) {
-                    parameter.write(*value, dmx);
-                }
-            }
-        }
+        self.render_with(universes, |key, _| values.get(&key).copied());
     }
 
     /// Écrit dans les univers la valeur de chaque paramètre patché :
     /// celle de `values` si elle existe, sinon la valeur par défaut du paramètre.
     pub fn render(&self, values: &HashMap<ParamKey, u16>, universes: &mut [Universe]) {
+        self.render_with(universes, |key, parameter| Some(values.get(&key).copied().unwrap_or(parameter.default)));
+    }
+
+    /// Écrit chaque paramètre dont `value` donne la valeur, montage appliqué.
+    fn render_with(&self, universes: &mut [Universe], value: impl Fn(ParamKey, &crate::Parameter) -> Option<u16>) {
         for fixture in &self.fixtures {
             let Some(universe) = universes.get_mut(fixture.universe) else { continue };
             let start = fixture.address as usize - 1;
             let dmx = &mut universe.as_mut_slice()[start..];
-            for (index, parameter) in fixture.mode().parameters.iter().enumerate() {
-                let key = ParamKey { fixture: fixture.id, parameter: index };
-                let value = values.get(&key).copied().unwrap_or(parameter.default);
-                parameter.write(value, dmx);
+            let parameters = &fixture.mode().parameters;
+            let orientation = self.orientation(fixture.id);
+            for (index, parameter) in parameters.iter().enumerate() {
+                // Le canal reçoit la valeur du paramètre logique qui le pilote.
+                let source = if orientation.swap_pan_tilt { partner(parameters, index).unwrap_or(index) } else { index };
+                let logical = &parameters[source];
+                if let Some(v) = value(ParamKey { fixture: fixture.id, parameter: source }, logical) {
+                    parameter.write(orientation.logical(&logical.attribute, v), dmx);
+                }
             }
         }
     }
+}
+
+/// Le tilt d'un pan (et inversement), dans la même cellule.
+fn partner(parameters: &[crate::Parameter], index: usize) -> Option<usize> {
+    let wanted = match parameters[index].attribute {
+        crate::Attribute::Pan => crate::Attribute::Tilt,
+        crate::Attribute::Tilt => crate::Attribute::Pan,
+        _ => return None,
+    };
+    let head = parameters[index].head;
+    parameters.iter().position(|p| p.attribute == wanted && p.head == head)
 }
 
 #[cfg(test)]
@@ -290,6 +346,55 @@ mod tests {
             universe: 0,
             address,
         }
+    }
+
+    /// Lyre : pan 16 bits (canaux 1-2), tilt 8 bits (canal 3), dimmer (canal 4).
+    fn moving_head() -> Arc<FixtureType> {
+        let parameter = |name: &str, attribute: Attribute, offsets: Vec<u16>| Parameter {
+            name: name.into(),
+            base_name: name.into(),
+            head: None,
+            attribute,
+            offsets,
+            default: 0,
+            capabilities: Vec::new(),
+            turns_off: Vec::new(),
+        };
+        let mut t = (*fixture_type(4)).clone();
+        t.modes[0].parameters = vec![
+            parameter("Pan", Attribute::Pan, vec![0, 1]),
+            parameter("Tilt", Attribute::Tilt, vec![2]),
+            parameter("Dimmer", Attribute::Dimmer, vec![3]),
+        ];
+        Arc::new(t)
+    }
+
+    #[test]
+    fn orientation_inverts_and_swaps_pan_and_tilt_at_the_output() {
+        let mut patch = Patch::default();
+        patch.add(patched(1, 1, &moving_head())).unwrap();
+        let key = |parameter| ParamKey { fixture: FixtureId(1), parameter };
+        let values = HashMap::from([(key(0), 0x1000), (key(1), 0x4000), (key(2), 0x8000)]);
+        let out = |patch: &Patch| {
+            let mut universes = vec![Universe::default()];
+            patch.render(&values, &mut universes);
+            universes[0].as_slice()[..4].to_vec()
+        };
+        assert_eq!(out(&patch), [0x10, 0x00, 0x40, 0x80], "posé droit : rien ne change");
+
+        let flipped = Orientation { invert_pan: true, invert_tilt: true, ..Default::default() };
+        patch.set_orientation(FixtureId(1), flipped).unwrap();
+        assert_eq!(out(&patch), [0xEF, 0xFF, 0xBF, 0x80], "pan et tilt inversés, dimmer intact");
+
+        // Échangés : le pan logique part sur le canal de tilt (8 bits), le tilt sur le pan.
+        let swapped = Orientation { swap_pan_tilt: true, ..Default::default() };
+        patch.set_orientation(FixtureId(1), swapped).unwrap();
+        assert_eq!(out(&patch), [0x40, 0x00, 0x10, 0x80]);
+
+        // Retiré du patch : le montage est oublié.
+        patch.remove(FixtureId(1));
+        assert_eq!(patch.orientation(FixtureId(1)), Orientation::default());
+        assert!(patch.set_orientation(FixtureId(1), flipped).is_err());
     }
 
     #[test]

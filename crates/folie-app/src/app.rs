@@ -1368,6 +1368,30 @@ mod tests {
     }
 
     #[test]
+    fn mounting_from_the_patch_window() {
+        let mut harness = patch_harness();
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 2);
+        harness.get_by_label("Aucune").click();
+        harness.run_steps(2);
+        command(&mut harness, r#"Fixture 1 Thru 2 Attribute "Pan" At 25"#);
+        harness.state_mut().file.dirty = false;
+
+        harness.get_by_label("Montage…").click();
+        harness.run_steps(2);
+        harness.get_by_label("Montage de 2 asservis");
+        harness.get_by_label("Pan inversé").click();
+        settle(&mut harness);
+        let patch = &harness.state().console.show.patch;
+        for id in [1, 2] {
+            assert!(patch.orientation(FixtureId(id)).invert_pan, "fixture {id}");
+            assert!(!patch.orientation(FixtureId(id)).invert_tilt);
+        }
+        // Pan de la MH 6 sur le canal 10 : 25 % devient 75 % à la sortie.
+        assert_eq!((output(&harness, 10), output(&harness, 24)), (191, 191));
+        assert!(harness.state().file.dirty, "le show est à enregistrer");
+    }
+
+    #[test]
     fn readdress_from_the_patch_table() {
         let mut harness = patch_harness();
         patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 4);

@@ -8,8 +8,8 @@ use folie_control::{Console, SelectMode};
 use folie_engine::Snapshot;
 use folie_fixture::archive;
 use folie_fixture::{
-    Capability, CapabilityKind, FeatureGroup, FixtureId, Library, ParamKey, Parameter, Patch,
-    PatchedFixture, Target,
+    Attribute, Capability, CapabilityKind, FeatureGroup, FixtureId, Library, Orientation, ParamKey, Parameter,
+    Patch, PatchedFixture, Target,
 };
 
 use crate::app::DisplayMode;
@@ -209,6 +209,49 @@ impl FixturesView {
                 {
                     let popup = egui::Popup::menu(&button);
                     readdress = address_menu(ui, popup, None, selected.clone(), fixture);
+                }
+                // Montage : seulement pour les appareils qui ont un pan ou un tilt.
+                let moving: Vec<FixtureId> = selected
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        console.show.patch.get(*id).is_some_and(|f| {
+                            f.mode().parameters.iter().any(|p| matches!(p.attribute, Attribute::Pan | Attribute::Tilt))
+                        })
+                    })
+                    .collect();
+                let help = "Pan et tilt inversés ou échangés, pour un asservi accroché tête en bas ou sur le côté";
+                let button = ui
+                    .add_enabled(!moving.is_empty(), egui::Button::new("Montage…"))
+                    .on_hover_text(help)
+                    .on_disabled_hover_text("Sélectionnez des projecteurs asservis (avec pan ou tilt)");
+                if let Some(&first) = moving.first() {
+                    let mut orientation = console.show.patch.orientation(first);
+                    let before = orientation;
+                    egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                        theme::menu_fields(ui);
+                        let title = match moving.as_slice() {
+                            [one] => format!("Montage de la fixture {one}"),
+                            _ => format!("Montage de {} asservis", moving.len()),
+                        };
+                        ui.label(RichText::new(title).family(theme::medium()));
+                        ui.checkbox(&mut orientation.invert_pan, "Pan inversé");
+                        ui.checkbox(&mut orientation.invert_tilt, "Tilt inversé");
+                        ui.checkbox(&mut orientation.swap_pan_tilt, "Pan et tilt échangés")
+                            .on_hover_text("Le pan pilote le moteur de tilt et inversement (appareil monté sur le côté)");
+                        ui.label(
+                            RichText::new("Corrigé à la sortie : presets et cues restent valables.").weak().small(),
+                        );
+                    });
+                    if orientation != before {
+                        match console.set_orientation(&moving, orientation) {
+                            Ok(()) => {
+                                self.message = Some((true, format!("Montage changé pour {} asservi(s)", moving.len())));
+                                changed = true;
+                            }
+                            Err(e) => self.message = Some((false, e.to_string())),
+                        }
+                    }
                 }
             });
         });
@@ -518,7 +561,8 @@ let ofl = library.ofl();
                 ui.label(RichText::new("Aucune fixture patchée.").color(theme::MUTED));
             }
             for f in patch.fixtures() {
-                let response = patch_row(ui, f, selected.contains(&f.id), columns);
+                let orientation = console.show.patch.orientation(f.id);
+                let response = patch_row(ui, f, orientation, selected.contains(&f.id), columns);
                 // Clic droit sur une fixture sélectionnée : toute la sélection, sinon elle seule.
                 let ids = if selected.contains(&f.id) { selected.to_vec() } else { vec![f.id] };
                 let popup = egui::Popup::context_menu(&response);
@@ -911,7 +955,13 @@ fn patch_header(ui: &mut egui::Ui, (name, type_width): (f32, f32)) {
 }
 
 /// Une ligne du tableau du patch, dessinée d'un bloc et cliquable en entier.
-fn patch_row(ui: &mut egui::Ui, f: &PatchedFixture, selected: bool, (name, type_width): (f32, f32)) -> egui::Response {
+fn patch_row(
+    ui: &mut egui::Ui,
+    f: &PatchedFixture,
+    orientation: Orientation,
+    selected: bool,
+    (name, type_width): (f32, f32),
+) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     let last = f.address + f.mode().footprint.max(1) - 1;
     let label = format!("{} · {} · {}.{:03}–{last:03}", f.id, f.name, f.universe + 1, f.address);
@@ -942,7 +992,17 @@ fn patch_row(ui: &mut egui::Ui, f: &PatchedFixture, selected: bool, (name, type_
         painter.with_clip_rect(clip).text(pos2(x, y), egui::Align2::LEFT_CENTER, text, font, color);
         x += width;
     };
-    cell(f.name.clone(), name, body, if selected { theme::SELECTION } else { theme::TEXT });
+    // Le montage se lit à côté du nom : « Lyre 1 · pan inv. · P/T éch. ».
+    let mounting: Vec<&str> = [
+        (orientation.invert_pan, "pan inv."),
+        (orientation.invert_tilt, "tilt inv."),
+        (orientation.swap_pan_tilt, "P/T éch."),
+    ]
+    .into_iter()
+    .filter_map(|(on, tag)| on.then_some(tag))
+    .collect();
+    let shown = if mounting.is_empty() { f.name.clone() } else { format!("{} · {}", f.name, mounting.join(" · ")) };
+    cell(shown, name, body, if selected { theme::SELECTION } else { theme::TEXT });
     cell(f.fixture_type.display_name(), type_width, small.clone(), theme::MUTED);
     cell(f.mode().name.clone(), PATCH_MODE, small, theme::MUTED);
     cell((f.universe + 1).to_string(), PATCH_UNIVERSE, mono.clone(), theme::TEXT);

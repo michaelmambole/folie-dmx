@@ -47,6 +47,12 @@ Une ligne par fixture : numéro, nom, type, mode, univers, adresse et nombre de 
   ajoute ou retire.
 - **Clic droit** sur une ligne, ou **Changer l'adresse…** : donne une nouvelle adresse de
   départ. Plusieurs fixtures sélectionnées sont réadressées à la suite.
+- **Montage…** : pour un projecteur asservi accroché tête en bas ou sur le côté, inverse
+  le pan, le tilt, ou les échange. Le réglage vaut pour toutes les fixtures asservies
+  sélectionnées, et se lit dans le tableau à côté du nom (« pan inv. », « tilt inv. »,
+  « P/T éch. »). La correction se fait à la sortie : le programmer, les presets, les
+  effets et les cues gardent les valeurs d'un appareil posé droit, si bien qu'une même
+  position vaut pour des lyres montées différemment.
 - **Supprimer (n)** retire les fixtures sélectionnées du patch.
 
 Comme toute modification du patch, ces opérations s'annulent avec **Oops** (Cmd Z / Ctrl Z).

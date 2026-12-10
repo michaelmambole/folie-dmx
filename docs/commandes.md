@@ -37,10 +37,18 @@ puis `Fixture 2` repart de zéro.
 | `At + 10` | 10 points de plus que la valeur en cours |
 | `At - 10` | 10 points de moins |
 | `Fixture 1 Attribute "Pan" At 50` | un autre paramètre que le dimmer, par son nom |
+| `Fixture 1 Thru 6 At 0 Thru 100` | en éventail : 0 % pour la première, 100 % pour la dernière |
+| `Attribute "Pan" At 0 Thru 100 Thru 0` | aller-retour : le milieu de la sélection à 100 % |
 | `Preset 4.1` | applique le preset 4.1 à la sélection |
 | `Effect 2` | lance l'effet modèle 2 sur la sélection |
 | `Fixture 2 Release` | marque la sélection comme relâchée : la cue enregistrée la relâchera |
 | `Release` | idem, sur la sélection en cours |
+
+L'éventail suit l'ordre de sélection : `Fixture 6 Thru 1 At 0 Thru 100` le retourne.
+
+Un preset s'applique aussi aux fixtures qui n'y sont pas : elles prennent les valeurs d'un
+appareil du même type enregistré dans le preset, à défaut celles du même attribut
+(dimmer, pan, tilt, mélange de couleurs, zoom…) sur n'importe quel appareil du preset.
 
 Les presets s'écrivent famille.numéro. Familles :
 

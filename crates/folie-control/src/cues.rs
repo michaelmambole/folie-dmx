@@ -15,12 +15,16 @@ use crate::{CommandError, Console, Outcome, invalid};
 
 /// Valeur d'une cue telle qu'elle sortira : la référence à un preset est
 /// résolue maintenant, si bien que modifier le preset modifie la cue.
-pub(crate) fn resolve(value: CueValue, fixture: FixtureId, parameter: &str, presets: &BTreeMap<(FeatureGroup, u32), Preset>) -> Option<u16> {
+pub(crate) fn resolve(
+    value: CueValue,
+    fixture: FixtureId,
+    parameter: &str,
+    patch: &Patch,
+    presets: &BTreeMap<(FeatureGroup, u32), Preset>,
+) -> Option<u16> {
     match value {
         CueValue::Value(v) => Some(v),
-        CueValue::Preset(family, number) => {
-            presets.get(&(family, number))?.values.get(&fixture)?.get(parameter).copied()
-        }
+        CueValue::Preset(family, number) => presets.get(&(family, number))?.value_for(patch, fixture, parameter),
         CueValue::Release => None,
     }
 }
@@ -82,7 +86,7 @@ pub fn tracked_states(
             for (name, value) in parameters {
                 let Some(index) = patched.mode().parameters.iter().position(|p| p.name == *name) else { continue };
                 let key = ParamKey { fixture: *fixture, parameter: index };
-                match resolve(*value, *fixture, name, presets) {
+                match resolve(*value, *fixture, name, patch, presets) {
                     Some(v) => {
                         state.insert(key, v);
                     }

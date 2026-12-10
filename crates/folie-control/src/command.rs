@@ -284,6 +284,28 @@ pub enum Value {
     Percent(f32),
     /// `At + 10`, `At - 10` : écart en pourcentage, ajouté à la valeur en cours.
     Relative(f32),
+    /// `At 0 Thru 100` : valeurs étalées sur la sélection, dans l'ordre de sélection (Align de
+    /// grandMA2). `At 0 Thru 100 Thru 0` : aller-retour, le milieu de la sélection à 100.
+    Fan { from: f32, to: f32, back: Option<f32> },
+}
+
+impl Value {
+    /// Valeur de la cible `index` sur `count` pour un éventail ; la valeur elle-même sinon.
+    pub fn spread(&self, index: usize, count: usize) -> Option<f32> {
+        let Value::Fan { from, to, back } = *self else {
+            return match *self {
+                Value::Percent(p) => Some(p),
+                _ => None,
+            };
+        };
+        let t = if count > 1 { index as f32 / (count - 1) as f32 } else { 0.0 };
+        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        Some(match back {
+            None => lerp(from, to, t),
+            Some(_) if t <= 0.5 => lerp(from, to, t * 2.0),
+            Some(back) => lerp(to, back, t * 2.0 - 1.0),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -552,9 +574,6 @@ impl Parser {
     }
 
     fn value(&mut self) -> Result<Value, SyntaxError> {
-        if self.eat(Keyword::Full) {
-            return Ok(Value::Percent(100.0));
-        }
         // `At + 10` / `At - 10` : relatif à la valeur en cours.
         if let Some(sign) = match self.peek() {
             Some(Token::Plus) => Some(1.0),
@@ -569,12 +588,27 @@ impl Parser {
             }
             return Ok(Value::Relative(sign * delta));
         }
+        let percent = self.level()?;
+        // `At 0 Thru 100 [Thru 0]` : éventail sur la sélection.
+        if self.eat(Keyword::Thru) {
+            let to = self.level()?;
+            let back = if self.eat(Keyword::Thru) { Some(self.level()?) } else { None };
+            return Ok(Value::Fan { from: percent, to, back });
+        }
+        Ok(Value::Percent(percent))
+    }
+
+    /// Un niveau absolu : 0 à 100, ou Full.
+    fn level(&mut self) -> Result<f32, SyntaxError> {
+        if self.eat(Keyword::Full) {
+            return Ok(100.0);
+        }
         let text = self.number("valeur (0 à 100 ou Full)")?;
         let percent: f32 = text.parse().map_err(|_| SyntaxError(format!("valeur invalide : {text}")))?;
         if !(0.0..=100.0).contains(&percent) {
             return Err(SyntaxError(format!("valeur hors limites : {percent} (0 à 100)")));
         }
-        Ok(Value::Percent(percent))
+        Ok(percent)
     }
 
     fn command(&mut self) -> Result<Command, SyntaxError> {
@@ -1079,6 +1113,17 @@ mod tests {
         assert_eq!(attribute(r#"Attribute "Pan" At 50"#), (Some("Pan".into()), Some(Value::Percent(50.0))));
         assert_eq!(attribute(r#"Fixture 1 Thru 4 att "tilt" at - 5"#), (Some("tilt".into()), Some(Value::Relative(-5.0))));
         assert_eq!(attribute("At + 10"), (None, Some(Value::Relative(10.0))));
+        // Éventail : `At 0 Thru 100`, aller-retour `At 0 Thru Full Thru 0`.
+        assert_eq!(attribute("At 0 Thru 100"), (None, Some(Value::Fan { from: 0.0, to: 100.0, back: None })));
+        assert_eq!(
+            attribute(r#"Fixture 1 Thru 5 Attribute "Pan" At 0 Thru Full Thru 0"#),
+            (Some("Pan".into()), Some(Value::Fan { from: 0.0, to: 100.0, back: Some(0.0) }))
+        );
+        assert!(parse("At 0 Thru 120").is_err());
+        let fan = Value::Fan { from: 0.0, to: 100.0, back: Some(0.0) };
+        let levels: Vec<f32> = (0..5).map(|i| fan.spread(i, 5).unwrap()).collect();
+        assert_eq!(levels, [0.0, 50.0, 100.0, 50.0, 0.0]);
+        assert_eq!(Value::Fan { from: 20.0, to: 80.0, back: None }.spread(0, 1), Some(20.0), "une seule cible : le départ");
         assert!(parse("At + 120").is_err());
         assert!(parse(r#"Attribute "Pan""#).unwrap_err().0.contains("At attendu"));
         assert!(parse("Attribute At 50").unwrap_err().0.contains("guillemets"));

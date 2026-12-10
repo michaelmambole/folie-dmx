@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::ops::Bound;
 
 use folie_engine::Command as EngineCommand;
-use folie_fixture::{FeatureGroup, FixtureId, ParamKey, Target};
+use folie_fixture::{FeatureGroup, FixtureId, ParamKey, Patch, Target};
 use folie_show::{CueNumber, CueValue, Preset, Sequence, executor_label};
 
 use crate::{CommandError, Console, Outcome, invalid, plural};
@@ -44,11 +44,12 @@ fn resolved(
     value: CueValue,
     fixture: FixtureId,
     parameter: &str,
+    patch: &Patch,
     presets: &BTreeMap<(FeatureGroup, u32), Preset>,
 ) -> Option<u16> {
     match value {
         CueValue::Value(v) => Some(v),
-        CueValue::Preset(family, number) => presets.get(&(family, number))?.values.get(&fixture)?.get(parameter).copied(),
+        CueValue::Preset(family, number) => presets.get(&(family, number))?.value_for(patch, fixture, parameter),
         CueValue::Release => None,
     }
 }
@@ -119,7 +120,7 @@ impl Console {
                     self.send_programmer(EngineCommand::ReleaseAttribute(key));
                 }
                 value => {
-                    let Some(dmx) = resolved(value, fixture, &name, &self.show.presets) else { continue };
+                    let Some(dmx) = resolved(value, fixture, &name, &self.show.patch, &self.show.presets) else { continue };
                     self.released.remove(&key);
                     match value {
                         CueValue::Preset(family, preset) => self.origins.insert(key, (family, preset)),
@@ -209,12 +210,12 @@ impl Console {
             }
         }
 
-        let presets = &self.show.presets;
+        let (patch, presets) = (&self.show.patch, &self.show.presets);
         let same = |a: CueValue, b: CueValue, fixture: FixtureId, name: &str| {
             a == b
                 || (a != CueValue::Release
                     && b != CueValue::Release
-                    && resolved(a, fixture, name, presets).is_some_and(|v| resolved(b, fixture, name, presets) == Some(v)))
+                    && resolved(a, fixture, name, patch, presets).is_some_and(|v| resolved(b, fixture, name, patch, presets) == Some(v)))
         };
         let (mut changed, mut added, mut kept) = (0, 0, 0);
         let mut writes = Vec::new();

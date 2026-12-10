@@ -94,7 +94,7 @@ impl Console {
                 let (state, value) = match held.get(&(fixture.id, parameter.name.as_str())) {
                     Some((CueValue::Release, _)) => (NextState::Released, None),
                     Some((value, own)) => {
-                        let resolved = crate::cues::resolve(*value, fixture.id, &parameter.name, &self.show.presets);
+                        let resolved = crate::cues::resolve(*value, fixture.id, &parameter.name, &self.show.patch, &self.show.presets);
                         let state = match (resolved, own) {
                             (None, _) => NextState::Empty,
                             (Some(_), true) => NextState::Own,

@@ -60,7 +60,15 @@ La couleur du nom dit d'où vient la valeur :
 | `Group 2 At Full` | à 100 % |
 | `At + 10`, `At - 10` | 10 points de plus ou de moins |
 | `Fixture 11 Attribute "Pan" At 50` | un autre paramètre, par son nom |
+| `Fixture 1 Thru 6 At 0 Thru 100` | en éventail sur la sélection |
+| `Attribute "Pan" At 0 Thru 100 Thru 0` | éventail aller-retour |
 | `Preset 4.1` | applique un preset |
+
+**L'éventail** (l'*Align* de la grandMA2) étale les valeurs d'un bout à l'autre de la
+sélection, dans l'ordre où on l'a faite : un dégradé de dimmer, des lyres qui s'ouvrent en
+éventail. Avec trois valeurs, il fait un aller-retour : `At 0 Thru 100 Thru 0` met le
+milieu de la sélection à 100 % et les bords à 0 %. Pour l'inverser, sélectionnez dans
+l'autre sens : `Fixture 6 Thru 1`.
 
 Une sélection tapée complète la précédente, sauf après une valeur : `Fixture 1 At 50` puis
 `Fixture 2` repart de zéro.
@@ -174,6 +182,21 @@ Le preset 4.2 est donc la case 2 des couleurs.
   clic sur une case de l'onglet voulu. Seules les valeurs de cette famille entrent dans
   le preset.
 - **Appliquer** : sélectionnez des fixtures, puis un clic sur la case, ou `Preset 4.1`.
+
+Un preset ne sert pas qu'aux fixtures avec lesquelles on l'a enregistré. Comme sur la
+grandMA2, il vaut pour :
+
+1. **les fixtures enregistrées** : leurs propres valeurs (preset *sélectif*) ;
+2. **les autres fixtures du même type** : les valeurs d'un appareil identique du preset
+   (preset *global*). Une lyre ajoutée au patch reprend ainsi les positions et les couleurs
+   déjà faites ;
+3. **tous les autres appareils**, pour les paramètres continus (dimmer, pan, tilt,
+   mélange de couleurs, température, zoom, focus, iris) : la valeur du même attribut
+   (preset *universel*). Les roues, gobos et shutters, propres à chaque fiche, n'en font
+   pas partie.
+
+La pastille de couverture de la case tient compte de ces fixtures. Une cue qui les
+utilise suit le preset comme les autres.
 - **Renommer, supprimer** : clic droit, ou `Label Preset 4.1 "…"`, `Delete Preset 4.1`.
 
 Une cue enregistrée avec un preset s'en souvient : si l'on modifie le preset plus tard,

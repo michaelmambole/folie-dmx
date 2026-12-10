@@ -17,7 +17,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use folie_fixture::{FeatureGroup, FixtureId, FixtureType, Library, Patch, PatchedFixture, Target, gobo, ofl};
+use folie_fixture::{FeatureGroup, FixtureId, FixtureType, Library, Orientation, Patch, PatchedFixture, Target, gobo, ofl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -138,6 +138,72 @@ pub struct Group {
 pub struct Preset {
     pub name: String,
     pub values: BTreeMap<FixtureId, BTreeMap<String, u16>>,
+}
+
+impl Preset {
+    /// Valeur du preset pour un paramètre d'une fixture, à la manière de grandMA2 :
+    /// - **sélectif** : la fixture a ses propres valeurs dans le preset ;
+    /// - **global** : sinon, celles d'un appareil du même type enregistré dans le preset ;
+    /// - **universel** : sinon, pour un paramètre continu (dimmer, pan, tilt, mélange de
+    ///   couleurs, zoom…), la valeur du même attribut sur n'importe quel appareil du preset.
+    ///
+    /// Un projecteur ajouté au patch profite ainsi des presets existants.
+    pub fn value_for(&self, patch: &Patch, fixture: FixtureId, parameter: &str) -> Option<u16> {
+        if let Some(own) = self.values.get(&fixture) {
+            return own.get(parameter).copied();
+        }
+        let patched = patch.get(fixture)?;
+        let same_type = self
+            .values
+            .iter()
+            .find(|(id, _)| patch.get(**id).is_some_and(|f| f.fixture_type.key == patched.fixture_type.key));
+        if let Some((_, values)) = same_type {
+            return values.get(parameter).copied();
+        }
+        let wanted = patched.mode().parameters.iter().find(|p| p.name == parameter).and_then(universal_key)?;
+        self.values.iter().find_map(|(id, values)| {
+            let source = patch.get(*id)?;
+            source
+                .mode()
+                .parameters
+                .iter()
+                .filter(|p| universal_key(p).as_deref() == Some(wanted.as_str()))
+                .find_map(|p| values.get(&p.name).copied())
+        })
+    }
+
+    /// D'où viennent les valeurs d'une fixture : `None` si le preset ne la touche pas.
+    pub fn reach(&self, patch: &Patch, fixture: FixtureId) -> Option<PresetReach> {
+        if self.values.contains_key(&fixture) {
+            return Some(PresetReach::Selective);
+        }
+        let patched = patch.get(fixture)?;
+        if self.values.keys().any(|id| patch.get(*id).is_some_and(|f| f.fixture_type.key == patched.fixture_type.key)) {
+            return Some(PresetReach::Global);
+        }
+        let reached = patched.mode().parameters.iter().any(|p| self.value_for(patch, fixture, &p.name).is_some());
+        reached.then_some(PresetReach::Universal)
+    }
+}
+
+/// Comment un preset atteint une fixture (voir [`Preset::value_for`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresetReach {
+    Selective,
+    Global,
+    Universal,
+}
+
+/// Attribut partagé par tous les appareils, pour les presets universels. Les paramètres à
+/// plages (roues, gobos, shutter, macros) n'ont de sens que pour leur propre fiche.
+fn universal_key(parameter: &folie_fixture::Parameter) -> Option<String> {
+    use folie_fixture::Attribute as A;
+    match parameter.attribute {
+        A::Dimmer | A::Pan | A::Tilt | A::ColorMix(_) | A::ColorTemperature | A::Zoom | A::Focus | A::Iris => {
+            Some(parameter.attribute.key())
+        }
+        _ => None,
+    }
 }
 
 /// Show lu, avec ce qui n'a pas pu être restauré.
@@ -435,6 +501,13 @@ struct PatchEntry {
     /// Univers en base 1, comme dans l'interface.
     universe: usize,
     address: u16,
+    /// Montage d'un asservi : pan et tilt inversés ou échangés à la sortie.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    invert_pan: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    invert_tilt: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    swap_pan_tilt: bool,
 }
 
 pub fn to_json(show: &Show) -> String {
@@ -450,13 +523,19 @@ pub fn to_json(show: &Show) -> String {
         .patch
         .fixtures()
         .iter()
-        .map(|f| PatchEntry {
-            id: f.id.0,
-            name: f.name.clone(),
-            fixture_type: f.fixture_type.key.clone(),
-            mode: f.mode().name.clone(),
-            universe: f.universe + 1,
-            address: f.address,
+        .map(|f| {
+            let orientation = show.patch.orientation(f.id);
+            PatchEntry {
+                id: f.id.0,
+                name: f.name.clone(),
+                fixture_type: f.fixture_type.key.clone(),
+                mode: f.mode().name.clone(),
+                universe: f.universe + 1,
+                address: f.address,
+                invert_pan: orientation.invert_pan,
+                invert_tilt: orientation.invert_tilt,
+                swap_pan_tilt: orientation.swap_pan_tilt,
+            }
         })
         .collect();
     let groups = show
@@ -591,6 +670,11 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
             warnings.push(format!("{what} : mode « {} » introuvable", entry.mode));
             continue;
         };
+        let orientation = Orientation {
+            invert_pan: entry.invert_pan,
+            invert_tilt: entry.invert_tilt,
+            swap_pan_tilt: entry.swap_pan_tilt,
+        };
         let fixture = PatchedFixture {
             id: FixtureId(entry.id),
             name: entry.name,
@@ -599,8 +683,10 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
             universe: entry.universe.saturating_sub(1),
             address: entry.address,
         };
-        if let Err(err) = patch.add(fixture) {
-            warnings.push(format!("{what} : {err}"));
+        let id = fixture.id;
+        match patch.add(fixture) {
+            Ok(()) => patch.set_orientation(id, orientation).expect("fixture à l'instant patchée"),
+            Err(err) => warnings.push(format!("{what} : {err}")),
         }
     }
     let mut groups = BTreeMap::new();
@@ -1053,6 +1139,8 @@ mod tests {
             ),
         ]);
         let pages = BTreeMap::from([(2, "Acte 2".to_string())]);
+        let hanging = Orientation { invert_pan: true, swap_pan_tilt: true, ..Default::default() };
+        patch.set_orientation(FixtureId(1), hanging).unwrap();
         let mut ballet = effects::templates()[3].clone();
         ballet.name = "Ballet".into();
         ballet.spread = 180.0;
@@ -1129,6 +1217,10 @@ mod tests {
         assert_eq!(loaded.warnings, [format!("son 2 « Pluie » : fichier introuvable ({missing})")]);
         assert_eq!(loaded.show.sounds, show.sounds, "réglages des sons relus");
         assert_eq!(summary(&loaded.show), summary(&show));
+        for f in show.patch.fixtures() {
+            assert_eq!(loaded.show.patch.orientation(f.id), show.patch.orientation(f.id), "montage des asservis");
+        }
+        assert!(loaded.show.patch.orientation(FixtureId(1)).swap_pan_tilt);
         assert_eq!(loaded.show.patch.fixtures()[2].mode().name, "Individual");
         assert_eq!(loaded.show.groups, show.groups);
         assert_eq!(loaded.show.presets, show.presets);

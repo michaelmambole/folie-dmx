@@ -26,7 +26,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use folie_engine::{Command as EngineCommand, EngineHandle};
-use folie_fixture::{Attribute, Capability, CapabilityKind, FeatureGroup, FixtureId, ParamKey, Parameter, Patch, PatchError, Target};
+use folie_fixture::{
+    Attribute, Capability, CapabilityKind, FeatureGroup, FixtureId, Orientation, ParamKey, Parameter, Patch, PatchError, Target,
+};
 use folie_show::{CueNumber, Effect, Group, Preset, Show};
 use thiserror::Error;
 
@@ -373,6 +375,18 @@ impl Console {
         Ok(())
     }
 
+    /// Montage des asservis (pan et tilt inversés ou échangés), pour plusieurs fixtures.
+    pub fn set_orientation(&mut self, ids: &[FixtureId], orientation: Orientation) -> Result<(), PatchError> {
+        for &id in ids {
+            self.show.patch.get(id).ok_or(PatchError::NotPatched(id))?;
+        }
+        for &id in ids {
+            self.show.patch.set_orientation(id, orientation)?;
+        }
+        self.patch_changed();
+        Ok(())
+    }
+
     fn clear_programmer(&mut self) {
         self.programmer.clear();
         self.origins.clear();
@@ -622,6 +636,7 @@ impl Console {
             Command::GrandMaster(value) => Ok(self.set_grand_master(match value {
                 Value::Percent(p) => p / 100.0,
                 Value::Relative(delta) => self.engine.snapshot().grand_master + delta / 100.0,
+                Value::Fan { .. } => return invalid("le Grand Master prend une seule valeur"),
             })),
             Command::SelectExecutor(executor) => Ok(self.select_executor(self.resolve_executor(executor))),
             Command::SetFader(executor, percent) => self.set_fader(self.resolve_executor(executor), percent),
@@ -760,20 +775,29 @@ impl Console {
                 [p.base_name.as_str(), p.name.as_str(), &p.attribute.label()].iter().any(|n| n.eq_ignore_ascii_case(name))
             }
         };
-        let mut touched = 0;
-        for target in self.selection.clone() {
-            let parameters: Vec<usize> =
-                self.show.patch.parameters_of(target).into_iter().filter(|(_, p)| wanted(p)).map(|(i, _)| i).collect();
-            touched += usize::from(!parameters.is_empty());
+        // Cibles concernées, dans l'ordre de sélection : un éventail s'étale sur elles seules.
+        let targets: Vec<(Target, Vec<usize>)> = self
+            .selection
+            .clone()
+            .into_iter()
+            .map(|target| {
+                let parameters =
+                    self.show.patch.parameters_of(target).into_iter().filter(|(_, p)| wanted(p)).map(|(i, _)| i).collect();
+                (target, parameters)
+            })
+            .filter(|(_, parameters): &(Target, Vec<usize>)| !parameters.is_empty())
+            .collect();
+        let touched = targets.len();
+        let full = u16::MAX as f32;
+        for (index, (target, parameters)) in targets.into_iter().enumerate() {
             for parameter in parameters {
                 let key = ParamKey { fixture: target.fixture, parameter };
-                let full = u16::MAX as f32;
                 let percent = match value {
-                    Value::Percent(p) => p,
                     Value::Relative(delta) => {
                         let current = self.programmer.get(&key).copied().or_else(|| self.live_value(key)).unwrap_or(0);
                         (current as f32 / full * 100.0 + delta).clamp(0.0, 100.0)
                     }
+                    _ => value.spread(index, touched).unwrap_or(0.0),
                 };
                 self.send_value(target, parameter, (percent / 100.0 * full).round() as u16);
             }
@@ -787,6 +811,8 @@ impl Console {
             Value::Percent(p) => format!("à {p} %"),
             Value::Relative(d) if d >= 0.0 => format!("+ {d} %"),
             Value::Relative(d) => format!("- {} %", -d),
+            Value::Fan { from, to, back: None } => format!("en éventail de {from} à {to} %"),
+            Value::Fan { from, to, back: Some(back) } => format!("en éventail {from} → {to} → {back} %"),
         };
         Ok(format!("{label} {what} sur {}", plural(touched, "cible")))
     }
@@ -910,27 +936,33 @@ impl Console {
         if self.selection.is_empty() {
             self.selection = preset.values.keys().map(|id| Target::whole(*id)).collect();
         }
-        let mut applied = 0;
+        // Les fixtures absentes du preset prennent les valeurs de leur type (global), à
+        // défaut celles du même attribut (universel) : voir `Preset::value_for`.
+        let (mut applied, mut borrowed) = (0, 0);
         for &target in &self.selection {
-            let Some(values) = preset.values.get(&target.fixture) else { continue };
             let mut any = false;
             for (index, parameter) in self.show.patch.parameters_of(target) {
-                if let Some(value) = values.get(&parameter.name) {
+                if parameter.attribute.group() != family && !preset.values.contains_key(&target.fixture) {
+                    continue; // un preset global ou universel ne déborde pas de sa famille
+                }
+                if let Some(value) = preset.value_for(&self.show.patch, target.fixture, &parameter.name) {
                     let key = ParamKey { fixture: target.fixture, parameter: index };
-                    self.send_programmer(EngineCommand::SetAttribute { key, value: *value });
-                    self.programmer.insert(key, *value);
+                    self.send_programmer(EngineCommand::SetAttribute { key, value });
+                    self.programmer.insert(key, value);
                     self.origins.insert(key, (family, number));
                     any = true;
                 }
             }
             applied += usize::from(any);
+            borrowed += usize::from(any && !preset.values.contains_key(&target.fixture));
         }
         if applied == 0 {
             return invalid("aucune cible de la sélection n'est dans ce preset");
         }
         self.selection_used = true;
+        let shared = if borrowed > 0 { format!(", dont {borrowed} par type ou attribut") } else { String::new() };
         Ok(Outcome::info(format!(
-            "Preset {}.{number} « {} » appliqué à {}",
+            "Preset {}.{number} « {} » appliqué à {}{shared}",
             family.preset_number(),
             preset.name,
             plural(applied, "cible")
@@ -1288,6 +1320,41 @@ mod tests {
         run(&mut c, "Store Preset 4.1");
         run(&mut c, "ClearAll");
         assert_eq!(dmx(&c, 32), 128);
+    }
+
+    #[test]
+    fn presets_reach_fixtures_of_the_same_type_and_attribute() {
+        use folie_show::PresetReach;
+        let mut c = console();
+        run(&mut c, "Fixture 1 At 70");
+        run(&mut c, r#"Store Preset 1.1 "Plein""#);
+        run(&mut c, "ClearAll");
+        let preset = &c.show.presets[&(FeatureGroup::Dimmer, 1)];
+        assert_eq!(preset.values.keys().collect::<Vec<_>>(), [&FixtureId(1)], "enregistré sur la fixture 1 seule");
+        assert_eq!(preset.reach(&c.show.patch, FixtureId(1)), Some(PresetReach::Selective));
+        assert_eq!(preset.reach(&c.show.patch, FixtureId(2)), Some(PresetReach::Global), "même type : MH 6");
+        assert_eq!(preset.reach(&c.show.patch, FixtureId(10)), Some(PresetReach::Universal), "Sunstrip : dimmers");
+
+        // Fixture 2 (même type) et le Sunstrip (autre type) prennent le preset.
+        run(&mut c, "Fixture 2 + 10");
+        let outcome = run(&mut c, "Preset 1.1");
+        assert_eq!(outcome.message, "Preset 1.1 « Plein » appliqué à 2 cibles, dont 2 par type ou attribut");
+        assert_eq!(dmx(&c, 16), 179, "dimmer de la fixture 2 à 70 %");
+        let sunstrip = c.show.patch.get(FixtureId(10)).unwrap().mode().parameters.clone();
+        for (index, parameter) in sunstrip.iter().enumerate().filter(|(_, p)| p.attribute == Attribute::Dimmer) {
+            let key = ParamKey { fixture: FixtureId(10), parameter: index };
+            assert_eq!(c.programmer().get(&key), Some(&45_875), "{} à 70 %", parameter.name);
+        }
+
+        // La cue garde le lien : retoucher le preset sur la fixture 1 change la fixture 2.
+        run(&mut c, "Store Cue 1 Fade 0");
+        run(&mut c, "ClearAll");
+        run(&mut c, "Go");
+        assert_eq!(dmx(&c, 16), 179);
+        run(&mut c, "Fixture 1 At 40");
+        run(&mut c, "Store Preset 1.1");
+        run(&mut c, "ClearAll");
+        assert_eq!(dmx(&c, 16), 102, "la fixture 2 suit son type");
     }
 
     #[test]
@@ -1665,6 +1732,36 @@ mod tests {
         let err = c.execute(r#"Attribute "Couleur magique" At 5"#).unwrap_err().to_string();
         assert_eq!(err, "aucun paramètre « Couleur magique » dans la sélection");
         assert!(c.execute("Executor 1 At + 10").is_err(), "un fader prend une valeur absolue");
+    }
+
+    #[test]
+    fn fan_spreads_values_in_selection_order() {
+        let mut c = console();
+        // Ordre de sélection 4, 1, 3, 2 : l'éventail le suit.
+        run(&mut c, "Fixture 4 + 1 + 3 + 2");
+        assert_eq!(run(&mut c, "At 0 Thru 90").message, "Dimmer en éventail de 0 à 90 % sur 4 cibles");
+        // Dimmer de la MH 6 : canal 2 de chaque appareil (adresses 1, 15, 29, 43).
+        let dimmers = |c: &Console| [4u16, 1, 3, 2].map(|f| dmx(c, 2 + 14 * (f - 1)));
+        assert_eq!(dimmers(&c), [0, 76, 153, 230]);
+        // Aller-retour sur le pan, du sélecteur Attribute.
+        run(&mut c, "Fixture 1 Thru 3");
+        run(&mut c, r#"Attribute "Pan" At 0 Thru 100 Thru 0"#);
+        // Pan de la MH 6 : canal 10 (poids fort).
+        let pans = [1u16, 2, 3].map(|f| dmx(&c, 10 + 14 * (f - 1)));
+        assert_eq!(pans, [0, 255, 0]);
+        assert!(c.execute("GrandMaster At 0 Thru 100").is_err());
+    }
+
+    #[test]
+    fn mounting_is_applied_at_the_output_only() {
+        let mut c = console();
+        run(&mut c, r#"Fixture 1 Attribute "Pan" At 25"#);
+        let pan = || ParamKey { fixture: FixtureId(1), parameter: 9 };
+        let before = c.programmer().get(&pan()).copied();
+        c.set_orientation(&[FixtureId(1)], Orientation { invert_pan: true, ..Default::default() }).unwrap();
+        assert_eq!(dmx(&c, 10), 191, "pan inversé à la sortie : 75 %");
+        assert_eq!(c.programmer().get(&pan()).copied(), before, "le programmer garde 25 %");
+        assert!(c.set_orientation(&[FixtureId(99)], Orientation::default()).is_err());
     }
 
     #[test]
