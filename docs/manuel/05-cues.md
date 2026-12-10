@@ -128,7 +128,16 @@ Tracking, ou en tapant `Executor 3` (`Executor 2.5` : page 2, place 5).
 | `Executor 3 At 50` | fader de l'executor 3 à 50 % |
 | `Off All` | éteint tout, sauf les executors protégés |
 | `Assert` | l'executor sélectionné reprend la main sur ce qu'il tient (`Assert Executor 3`) |
+| `Pause` | fige l'executor sélectionné ; `Pause` ou `Go` le relance (`Pause Executor 3`) |
 | `Fix Executor 3` | fixe l'executor 3 sur toutes les pages, ou le défixe |
+
+### Pause
+
+La touche **Pause** (ou **P**), entre Back et GO dans la barre du haut, fige l'executor du GO
+principal : le fondu en cours, l'attente d'une cue en Follow ou en Wait, le chenillard et
+les effets de la cue. La touche passe en ambre, et la jauge de l'executor affiche
+« pause ». **Pause** ou **GO** le relance là où il s'était arrêté, sans passer à la cue
+suivante. Back, Off ou Goto lèvent la pause et partent de ce qui était figé.
 
 ### Les options d'un executor
 
@@ -155,6 +164,10 @@ Tracking, ou en tapant `Executor 3` (`Executor 2.5` : page 2, place 5).
 | **Vitesse** | vitesse des effets et du chenillard, de x0 à x2 |
 | **Crossfade** | fait la transition vers la cue suivante à la main |
 
+**Tempo** : *Show* (le tempo du show) ou l'un des masters de vitesse *M1* à *M4*. C'est
+le tempo des effets de ses cues calés sur le tempo, et de son chenillard quand il suit le
+tempo. Deux chenillards peuvent ainsi tourner à deux vitesses différentes.
+
 **Démarrage** : la cue jouée quand on rallume l'executor (*1re cue*, *Cue en cours*,
 *Suivante*) ; **Boucler en fin de séquence** ; **Auto start** (lever le fader allume
 l'executor) et **Auto stop** (fader à 0 : il s'éteint).
@@ -180,7 +193,8 @@ macro** (l'executor devient une touche de macro) et **Vider l'executor**.
 Un **chenillard** fait défiler les cues tout seul, en boucle : chaque cue devient un
 **pas**. Dans les options, cochez **Chenillard**, puis réglez :
 
-- **Vitesse** en pas par minute (BPM), ou **Suivre le tempo du show** ;
+- **Vitesse** en pas par minute (BPM), ou **Suivre le tempo du show** (ou du master de
+  vitesse choisi dans **Tempo**) ;
 - **Fondu entre pas**, en part de la durée d'un pas (0 % : coupé net) ;
 - **Sens** : *Avant*, *Arrière*, *Aller-retour* ou *Hasard*.
 
@@ -285,6 +299,23 @@ une autre machine ne sort pas plus sombre que prévu.
 
 Le **Blackout** (touche B, ou BLACKOUT) coupe toute la sortie, par-dessus tout, quel que
 soit le Grand Master. Un second appui rallume.
+
+## Park : figer des projecteurs
+
+Un projecteur **parqué** garde ce qu'il sort, quoi que fassent le programmer, les
+executors, les effets ou le Grand Master ; seul le Blackout le coupe. C'est utile pour une
+servitude (lumière de travail, machine à fumée) ou pour garder une lyre en place pendant
+un réglage.
+
+| Commande | Effet |
+|---|---|
+| `Fixture 5 Park` | la fixture 5 reste à ses valeurs actuelles, tous paramètres |
+| `Park` | parque la sélection (ou la touche **Park** du Programmer) |
+| `Fixture 5 Unpark` | la libère |
+| `Unpark All` | libère tout |
+
+Les valeurs parquées sont en **cyan** dans le Programmer et la fenêtre Fixtures, et le
+tableau du patch marque la fixture « park ». Le park est enregistré dans le show.
 
 ## Macros
 

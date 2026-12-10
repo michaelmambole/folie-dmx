@@ -58,6 +58,28 @@ fn tempo_card(ui: &mut egui::Ui, console: &mut Console) -> Action {
                 }
             });
         });
+        // Masters de vitesse : les executors qui en suivent un (réglages de l'executor, Tempo).
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("MASTERS").size(11.0).color(theme::MUTED).extra_letter_spacing(0.8))
+                .on_hover_text("Masters de vitesse : un executor peut en suivre un au lieu du tempo du show");
+            for master in 1..=folie_show::SPEED_MASTERS {
+                ui.add_space(6.0);
+                let label = ui.label(format!("M{master}"));
+                let mut bpm = console.speed_master(master).unwrap_or(120.0);
+                let field = egui::DragValue::new(&mut bpm).range(1.0..=999.0).speed(0.5).max_decimals(1).suffix(" BPM");
+                if ui.add(field).labelled_by(label.id).changed() {
+                    action = Some(console.set_speed_master(master, bpm));
+                }
+                let tap = ui.add(egui::Button::new(RichText::new("Tap").size(11.0)).small());
+                tap.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Tap M{master}")));
+                if tap.on_hover_text(format!("Taper en rythme le master de vitesse {master}")).clicked()
+                    && let Some(outcome) = console.tap_speed_master(master)
+                {
+                    action = Some(Ok(outcome));
+                }
+            }
+        });
     });
     action
 }

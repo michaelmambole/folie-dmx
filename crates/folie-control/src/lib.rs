@@ -18,6 +18,7 @@ pub mod macros;
 pub mod next_cue;
 pub mod oops;
 pub mod osc_out;
+pub mod park;
 pub mod sounds;
 pub mod timecode;
 pub mod tracking;
@@ -225,6 +226,8 @@ pub struct Console {
     /// Le programmer qui n'est pas en cours : le blind hors du blind, le live pendant.
     stash: ProgrammerState,
     taps: effects::TapTempo,
+    /// Taps de chaque master de vitesse.
+    master_taps: [effects::TapTempo; folie_show::SPEED_MASTERS],
     /// Macros en cours de lecture.
     macro_runs: Vec<macros::MacroRun>,
     /// Pendant la lecture des macros : une macro lancée par une ligne attend l'image suivante.
@@ -263,6 +266,7 @@ impl Console {
             blind: false,
             stash: ProgrammerState::default(),
             taps: effects::TapTempo::default(),
+            master_taps: Default::default(),
             macro_runs: Vec::new(),
             macro_ticking: false,
             cues_seen: HashMap::new(),
@@ -356,6 +360,8 @@ impl Console {
         self.stash.retain_patched(&self.show.patch);
         self.effects_changed();
         self.engine.send(EngineCommand::SetPatch(Arc::new(self.show.patch.clone())));
+        self.send_parked();
+        self.send_speed_masters();
         self.sync_playback();
     }
 
@@ -621,6 +627,21 @@ impl Console {
                 self.release_in_programmer()
             }
             Command::Assert(executor) => self.assert(executor.map(|x| self.resolve_executor(x))),
+            Command::Pause(executor) => self.pause(executor.map(|x| self.resolve_executor(x))),
+            Command::Park(selection) => {
+                if let Some(selection) = selection {
+                    self.execute_selection(&selection)?;
+                }
+                self.park()
+            }
+            Command::Unpark(selection) => {
+                if let Some(selection) = selection {
+                    self.execute_selection(&selection)?;
+                }
+                self.unpark(false)
+            }
+            Command::UnparkAll => self.unpark(true),
+            Command::SpeedMaster(master, bpm) => self.set_speed_master(master, bpm),
             Command::Go(executor) => self.go(executor.map(|x| self.resolve_executor(x))),
             Command::Back(executor) => self.back(executor.map(|x| self.resolve_executor(x))),
             Command::Off(executor) => self.off(executor.map(|x| self.resolve_executor(x))),
@@ -750,17 +771,11 @@ impl Console {
     }
 
     /// Valeur d'un paramètre telle qu'elle sort en ce moment.
+    /// Valeur qui sort pour un paramètre, telle que la console la pense (avant le montage
+    /// des lyres) : Grand Master, effets et park compris.
     fn live_value(&self, key: ParamKey) -> Option<u16> {
-        let fixture = self.show.patch.get(key.fixture)?;
-        let parameter = fixture.mode().parameters.get(key.parameter)?;
-        let snapshot = self.engine.snapshot();
-        let universe = snapshot.output.get(fixture.universe)?;
-        let byte = |offset: u16| universe.get(fixture.address + offset).ok();
-        match parameter.offsets.as_slice() {
-            [coarse] => byte(*coarse).map(|v| v as u16 * 257),
-            [coarse, fine, ..] => Some(((byte(*coarse)? as u16) << 8) | byte(*fine)? as u16),
-            [] => None,
-        }
+        let parameter = self.show.patch.get(key.fixture)?.mode().parameters.get(key.parameter)?;
+        Some(self.engine.snapshot().values.get(&key).copied().unwrap_or(parameter.default))
     }
 
     /// `Attribute "Pan" At 50`, `At + 10` : un paramètre nommé (le dimmer sans nom) sur toute
@@ -1756,12 +1771,63 @@ mod tests {
     fn mounting_is_applied_at_the_output_only() {
         let mut c = console();
         run(&mut c, r#"Fixture 1 Attribute "Pan" At 25"#);
-        let pan = || ParamKey { fixture: FixtureId(1), parameter: 9 };
+        let pan = || ParamKey { fixture: FixtureId(1), parameter: 8 };
         let before = c.programmer().get(&pan()).copied();
+        assert_eq!(before, Some(0x4000));
         c.set_orientation(&[FixtureId(1)], Orientation { invert_pan: true, ..Default::default() }).unwrap();
         assert_eq!(dmx(&c, 10), 191, "pan inversé à la sortie : 75 %");
         assert_eq!(c.programmer().get(&pan()).copied(), before, "le programmer garde 25 %");
         assert!(c.set_orientation(&[FixtureId(99)], Orientation::default()).is_err());
+        let seen = settled(&c).values.clone();
+        assert_eq!(seen.get(&pan()), Some(&0x4000), "la console voit toujours 25 % : {seen:?}");
+        run(&mut c, "Clear");
+        run(&mut c, r#"Fixture 1 Attribute "Pan" At + 10"#);
+        assert_eq!(dmx(&c, 10), 166, "+ 10 depuis 25 % (et non depuis 75 %), inversé : 65 %");
+    }
+
+    #[test]
+    fn park_holds_the_output_until_unparked() {
+        let mut c = console();
+        run(&mut c, "Fixture 1 At 80");
+        assert!(c.execute("Unpark All").is_err(), "rien n'est parqué");
+        let outcome = run(&mut c, "Fixture 1 Park");
+        assert!(outcome.show_changed);
+        assert_eq!(c.parked(FixtureId(1)).map(|p| p["Dimmer"]), Some(52_428));
+        run(&mut c, "Fixture 1 At 10");
+        assert_eq!(dmx(&c, 2), 204, "parquée à 80 %");
+        assert!(c.execute("Fixture 2 Unpark").is_err(), "la 2 n'est pas parquée");
+        run(&mut c, "Fixture 1 Unpark");
+        assert_eq!(dmx(&c, 2), 25, "libérée : le programmer (10 %) revient");
+        run(&mut c, "Park Fixture 1 + 2");
+        run(&mut c, "Unpark All");
+        assert!(c.show.parked.is_empty());
+    }
+
+    #[test]
+    fn pause_and_speed_masters_from_the_command_line() {
+        let mut c = console();
+        assert!(c.execute("Pause").is_err(), "pas de séquence");
+        run(&mut c, "Fixture 1 At 0");
+        run(&mut c, "Store Cue 1");
+        run(&mut c, "Fixture 1 At 100");
+        run(&mut c, "Store Cue 2 Fade 1");
+        run(&mut c, "ClearAll");
+        assert!(c.execute("Pause").is_err(), "executor éteint");
+        run(&mut c, "Go");
+        run(&mut c, "Go");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(run(&mut c, "Pause").message.contains("en pause"));
+        let frozen = dmx(&c, 2);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(dmx(&c, 2), frozen, "figé : {frozen}");
+        assert!(frozen > 20 && frozen < 240, "en plein fondu : {frozen}");
+        assert!(run(&mut c, "Pause").message.contains("relancé"));
+        std::thread::sleep(Duration::from_millis(1100));
+        assert_eq!(dmx(&c, 2), 255);
+
+        let outcome = run(&mut c, "Speed 2 At 96");
+        assert!(outcome.show_changed);
+        assert_eq!((c.speed_master(2), c.speed_master(1), c.speed_master(5)), (Some(96.0), Some(120.0), None));
     }
 
     #[test]

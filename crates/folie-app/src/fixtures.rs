@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, Color32, Rect, RichText, Sense, pos2, vec2};
-use folie_control::{Console, SelectMode};
+use folie_control::{CommandError, Console, Outcome, SelectMode};
 use folie_engine::Snapshot;
 use folie_fixture::archive;
 use folie_fixture::{
@@ -561,8 +561,8 @@ let ofl = library.ofl();
                 ui.label(RichText::new("Aucune fixture patchée.").color(theme::MUTED));
             }
             for f in patch.fixtures() {
-                let orientation = console.show.patch.orientation(f.id);
-                let response = patch_row(ui, f, orientation, selected.contains(&f.id), columns);
+                let mounting = (console.show.patch.orientation(f.id), console.parked(f.id).is_some());
+                let response = patch_row(ui, f, mounting, selected.contains(&f.id), columns);
                 // Clic droit sur une fixture sélectionnée : toute la sélection, sinon elle seule.
                 let ids = if selected.contains(&f.id) { selected.to_vec() } else { vec![f.id] };
                 let popup = egui::Popup::context_menu(&response);
@@ -588,7 +588,8 @@ let ofl = library.ofl();
         console: &mut Console,
         snapshot: &Snapshot,
         display: DisplayMode,
-    ) {
+    ) -> Option<Result<Outcome, CommandError>> {
+        let mut action = None;
         let Some(&reference) = console.selection().first() else {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| {
@@ -597,9 +598,9 @@ let ofl = library.ofl();
                 ui.label(RichText::new("Cliquez des fixtures dans la fenêtre Fixtures, ou tapez une commande :").color(theme::MUTED));
                 ui.monospace("Fixture 1 Thru 4 At 50");
             });
-            return;
+            return None;
         };
-        let Some(fixture) = console.show.patch.get(reference.fixture).cloned() else { return };
+        let fixture = console.show.patch.get(reference.fixture).cloned()?;
         blind_banner(ui, console);
 
         theme::card(ui, |ui| {
@@ -616,13 +617,28 @@ let ofl = library.ofl();
                 if ui.add(theme::primary_button("Full")).on_hover_text("Dimmer à 100 %, shutter ouvert").clicked() {
                     console.full();
                 }
-                if ui.button("Relâcher").on_hover_text("Rend la sélection à ses valeurs par défaut (R)").clicked() {
+                let help = "Retire la sélection du programmer : elle revient aux executors ou à ses valeurs par défaut (R)";
+                if ui.button("Retirer").on_hover_text(help).clicked() {
                     console.release_selection();
                 }
                 let help = "Marque la sélection « relâchée » : Store l'enregistre, et la séquence cesse de la tenir à cette cue (Maj-R)";
                 if ui.button("Release").on_hover_text(help).clicked() {
                     // Seule erreur possible : aucune sélection, et ce panneau n'apparaît qu'avec une sélection.
                     let _ = console.release_in_programmer();
+                }
+                // Park : tout parqué, la touche libère ; sinon elle parque, à la valeur qui sort.
+                ui.add_space(12.0);
+                let parked = console.selection().iter().all(|t| {
+                    console.parked(t.fixture).is_some_and(|p| console.show.patch.parameters_of(*t).iter().all(|(_, q)| p.contains_key(&q.name)))
+                });
+                let (text, help) = if parked {
+                    ("Unpark", "Libère la sélection : elle suit de nouveau le programmer et les executors")
+                } else {
+                    ("Park", "Fige la sélection à ce qu'elle sort, quoi que fassent le programmer, les executors et le Grand Master")
+                };
+                let button = egui::Button::new(RichText::new(text).color(theme::PARKED)).stroke(egui::Stroke::new(1.0, theme::PARKED.gamma_multiply(0.6)));
+                if ui.add(button).on_hover_text(help).clicked() {
+                    action = Some(if parked { console.unpark(false) } else { console.park() });
                 }
             });
             selection_chips(ui, console.selection());
@@ -685,6 +701,7 @@ let ofl = library.ofl();
                 ui.add_space(6.0);
             }
         });
+        action
     }
 }
 
@@ -783,15 +800,21 @@ pub(crate) fn shown_value(
     }
 }
 
-/// Valeur réellement envoyée pour un paramètre, relue dans la sortie DMX.
+/// Valeur qui sort pour un paramètre, telle que la règle la pense : avant le montage des
+/// lyres (un pan inversé se lit comme il a été demandé), Grand Master et park compris.
+/// Tout à 0 pendant le Blackout.
 pub(crate) fn live_value(snapshot: &Snapshot, fixture: &PatchedFixture, parameter: &Parameter) -> Option<u16> {
-    let universe = snapshot.output.get(fixture.universe)?;
-    let byte = |offset: u16| universe.get(fixture.address + offset).ok();
-    match parameter.offsets.as_slice() {
-        [coarse] => byte(*coarse).map(|v| v as u16 * 257),
-        [coarse, fine, ..] => Some(((byte(*coarse)? as u16) << 8) | byte(*fine)? as u16),
-        [] => None,
+    // Le paramètre du patch lui-même, ou une copie : on le retrouve alors par son nom.
+    let parameters = &fixture.mode().parameters;
+    let index = parameters
+        .iter()
+        .position(|p| std::ptr::eq(p, parameter))
+        .or_else(|| parameters.iter().position(|p| p.name == parameter.name))?;
+    if snapshot.blackout {
+        return Some(0);
     }
+    let key = ParamKey { fixture: fixture.id, parameter: index };
+    Some(snapshot.values.get(&key).copied().unwrap_or(parameter.default))
 }
 
 /// Sélection au clic dans une liste de lignes : Maj-clic prend la plage depuis le
@@ -819,9 +842,11 @@ pub(crate) fn click_select(
     *last_clicked = Some(target);
 }
 
-/// D'où vient la valeur d'un paramètre : effet, programmer (ou relâché), executor, défaut.
+/// D'où vient la valeur d'un paramètre : park, effet, programmer (ou relâché), executor, défaut.
 pub(crate) fn source_of(console: &Console, snapshot: &Snapshot, key: ParamKey, animated: bool) -> Source {
-    if animated {
+    if snapshot.parked.contains_key(&key) {
+        Source::Parked
+    } else if animated {
         Source::Effect
     } else if console.programmer().contains_key(&key) || console.released().contains(&key) {
         Source::Programmer
@@ -958,13 +983,13 @@ fn patch_header(ui: &mut egui::Ui, (name, type_width): (f32, f32)) {
 fn patch_row(
     ui: &mut egui::Ui,
     f: &PatchedFixture,
-    orientation: Orientation,
+    (orientation, parked): (Orientation, bool),
     selected: bool,
     (name, type_width): (f32, f32),
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     let last = f.address + f.mode().footprint.max(1) - 1;
-    let label = format!("{} · {} · {}.{:03}–{last:03}", f.id, f.name, f.universe + 1, f.address);
+    let label = format!("{} · {} · {}.{:03}–{last:03}{}", f.id, f.name, f.universe + 1, f.address, if parked { " · park" } else { "" });
     response.widget_info(|| egui::WidgetInfo::selected(egui::accesskit::Role::Row, true, selected, &label));
     let painter = ui.painter_at(rect);
     let fill = if selected {
@@ -992,11 +1017,12 @@ fn patch_row(
         painter.with_clip_rect(clip).text(pos2(x, y), egui::Align2::LEFT_CENTER, text, font, color);
         x += width;
     };
-    // Le montage se lit à côté du nom : « Lyre 1 · pan inv. · P/T éch. ».
+    // Le montage et le park se lisent à côté du nom : « Lyre 1 · pan inv. · P/T éch. · park ».
     let mounting: Vec<&str> = [
         (orientation.invert_pan, "pan inv."),
         (orientation.invert_tilt, "tilt inv."),
         (orientation.swap_pan_tilt, "P/T éch."),
+        (parked, "park"),
     ]
     .into_iter()
     .filter_map(|(on, tag)| on.then_some(tag))

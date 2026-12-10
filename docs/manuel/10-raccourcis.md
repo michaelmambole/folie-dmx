@@ -13,13 +13,14 @@ lettres ; Échap en sort).
 | Touche | Effet |
 |---|---|
 | Espace | GO de l'executor sélectionné |
+| P | Pause de l'executor sélectionné, ou reprise |
 | S | arme Store : le clic suivant sur un groupe, un preset, une cue ou un executor y enregistre |
 | Échap | désarme Store |
 | B | Blackout |
 | H | Highlight |
 | flèche droite | Next : fixture suivante de la sélection |
 | flèche gauche | Previous : fixture précédente |
-| R | le programmer lâche la sélection |
+| R | Retirer : le programmer lâche la sélection |
 | Maj R | Release : la sélection est marquée relâchée, pour la prochaine cue |
 | Cmd Z (Ctrl Z sous Windows et Linux) | Oops : annule la dernière opération de programmation |
 | F1 | aide des commandes |

@@ -51,6 +51,9 @@ pub enum Command {
     SetAttribute { key: ParamKey, value: u16 },
     /// Rend un paramètre à sa valeur par défaut.
     ReleaseAttribute(ParamKey),
+    /// Park : ces paramètres sortent à cette valeur quoi qu'il arrive (programmer,
+    /// executors, Grand Master) ; seul le Blackout les coupe. Remplace la liste précédente.
+    SetParked(HashMap<ParamKey, u16>),
     /// Remplace le patch. Les valeurs des fixtures disparues sont oubliées.
     SetPatch(Arc<Patch>),
     /// Oublie toutes les valeurs saisies : les fixtures reviennent à leurs valeurs par défaut.
@@ -92,6 +95,10 @@ pub enum Command {
     SetProgrammerEffects(Vec<EffectInstance>),
     /// Tempo pour les effets calés sur le temps, en battements par minute.
     SetTempo(f32),
+    /// Tempos des masters de vitesse, en BPM, que les executors peuvent suivre.
+    SetSpeedMasters(Vec<f32>),
+    /// Met en pause l'executor (fondus, attentes, chenillard, effets figés), ou le relance.
+    Pause(u32),
     /// Remplace toutes les sorties, sans interrompre le moteur.
     SetOutputs(Vec<OutputBinding>),
     /// Envoie une dernière trame puis arrête le moteur.
@@ -158,6 +165,11 @@ pub struct Snapshot {
     /// Executors qui ont une séquence, et ce qu'ils jouent.
     pub executors: BTreeMap<u32, ExecutorStatus>,
     pub tempo: f32,
+    /// Paramètres parqués et leur valeur.
+    pub parked: HashMap<ParamKey, u16>,
+    /// Valeurs logiques qui sortent (avant le montage des lyres), Grand Master et Park
+    /// compris ; un paramètre absent est à sa valeur par défaut.
+    pub values: HashMap<ParamKey, u16>,
     /// Effets en cours, programmer et executors confondus.
     pub running_effects: usize,
     /// Valeurs tenues par les executors (avant le programmer) : permet de dire
@@ -251,6 +263,7 @@ struct Engine {
     /// Compteur de déclenchements, pour la priorité LTP.
     activations: u64,
     programmer_effects: Vec<EffectInstance>,
+    speed_masters: Vec<f32>,
     phases: Phases,
     last_frame: Instant,
     shutting_down: bool,
@@ -288,6 +301,7 @@ impl Engine {
             stage: HashMap::new(),
             activations: 0,
             programmer_effects: Vec::new(),
+            speed_masters: Vec::new(),
             phases: Phases::default(),
             last_frame: Instant::now(),
             shutting_down: false,
@@ -341,6 +355,7 @@ impl Engine {
                 Command::ReleaseAttribute(key) => {
                     self.state.attributes.remove(&key);
                 }
+                Command::SetParked(parked) => self.state.parked = parked,
                 Command::SetPatch(patch) => {
                     self.state.attributes.retain(|key, _| {
                         patch.get(key.fixture).is_some_and(|f| key.parameter < f.mode().parameters.len())
@@ -427,6 +442,14 @@ impl Engine {
                 Command::SetFader { executor, level } => self.set_fader(executor, level.clamp(0.0, 1.0)),
                 Command::SetProgrammerEffects(effects) => self.programmer_effects = effects,
                 Command::SetTempo(bpm) => self.state.tempo = bpm.clamp(1.0, 999.0),
+                Command::SetSpeedMasters(masters) => {
+                    self.speed_masters = masters.into_iter().map(|b| if b.is_finite() { b.clamp(1.0, 999.0) } else { 120.0 }).collect();
+                }
+                Command::Pause(executor) => {
+                    if let Some(playback) = self.playbacks.get_mut(&executor) {
+                        playback.toggle_pause(Instant::now());
+                    }
+                }
                 Command::SetOutputs(outputs) => {
                     let needed = outputs.iter().map(|b| b.universe + 1).filter(|n| *n <= MAX_UNIVERSES).max();
                     self.ensure_universes(needed.unwrap_or(0));
@@ -472,7 +495,8 @@ impl Engine {
     /// Durée d'un pas de chenillard, en secondes ; `None` à l'arrêt (vitesse nulle).
     fn step_seconds(&self, playback: &Playback) -> Option<f64> {
         let chaser = playback.options.chaser?;
-        let rate = chaser.bpm.unwrap_or(self.state.tempo) as f64 / 60.0 * playback.effect_speed();
+        let tempo = tempo_of(playback, self.state.tempo, &self.speed_masters);
+        let rate = chaser.bpm.unwrap_or(tempo) as f64 / 60.0 * playback.effect_speed();
         (rate > 0.0).then(|| 1.0 / rate)
     }
 
@@ -513,6 +537,9 @@ impl Engine {
             // Des cues à 0 s s'enchaînent dans la même trame, sans jamais boucler sans fin.
             for _ in 0..len {
                 let (Some(cues), Some(playback)) = (self.sequences.get(&executor), self.playbacks.get(&executor)) else { break };
+                if playback.is_paused() {
+                    break;
+                }
                 let Some((next, at)) = playback.auto_next(cues).filter(|(_, at)| *at <= now) else { break };
                 if !self.transition_at(executor, at, |_| Timing::Cue, move |_, _| Some(Some(next))) {
                     break;
@@ -528,7 +555,12 @@ impl Engine {
             log::warn!("executor {executor} sans séquence");
             return;
         };
-        if playback.current().is_none() {
+        if playback.is_paused() {
+            // Go relance un executor en pause, là où il s'était figé.
+            if let Some(playback) = self.playbacks.get_mut(&executor) {
+                playback.resume(Instant::now());
+            }
+        } else if playback.current().is_none() {
             self.start(executor, false);
         } else if playback.options.chaser.is_some() {
             self.chaser_step(executor, true);
@@ -561,7 +593,7 @@ impl Engine {
         let running: Vec<(u32, f64)> = self
             .playbacks
             .iter()
-            .filter(|(_, p)| p.current().is_some())
+            .filter(|(_, p)| p.current().is_some() && !p.is_paused())
             .filter_map(|(e, p)| Some((*e, self.step_seconds(p)?)))
             .collect();
         for (executor, seconds) in running {
@@ -669,7 +701,7 @@ impl Engine {
     /// Une priorité plus haute l'emporte sur un paramètre, intensité comprise.
     fn playback_values(&mut self, now: Instant, dt: f64) -> HashMap<ParamKey, u16> {
         let patch = &self.state.patch;
-        let (bpm, phases) = (self.state.tempo, &mut self.phases);
+        let (tempo, masters, phases) = (self.state.tempo, &self.speed_masters, &mut self.phases);
         // Un Swop maintenu éteint l'intensité des autres executors, sauf les protégés.
         let swop = self.playbacks.values().any(|p| p.swopping && p.current().is_some());
         let mut order: Vec<(&u32, &mut Playback)> = self.playbacks.iter_mut().collect();
@@ -682,11 +714,14 @@ impl Engine {
             let Some(cues) = self.sequences.get(executor) else { continue };
             // Sous cet executor : ce que les précédents (priorité plus basse) ont déjà mis.
             let under = |k: &ParamKey| merged.get(k).map_or_else(|| Self::default_value(patch, k), |(_, v, _)| *v);
-            let mut values = playback.values(cues, now, |k| Self::is_intensity(patch, k), under);
+            // En pause, le temps de l'executor est figé.
+            let clock = playback.clock(now);
+            let mut values = playback.values(cues, clock, |k| Self::is_intensity(patch, k), under);
             // Les effets de la cue en cours passent devant ses valeurs fixes. Même sans cue,
             // la couche avance : les effets qui viennent de s'arrêter s'y effacent.
             let effects = playback.current().and_then(|c| cues.get(c)).map_or(&[][..], |cue| &cue.effects[..]);
             let mut animated = HashMap::new();
+            let (dt, bpm) = (if playback.is_paused() { 0.0 } else { dt }, tempo_of(playback, tempo, masters));
             for (effect, phase, size) in phases.layer(*executor as u64, effects, dt * playback.effect_speed(), dt, bpm) {
                 // Un effet relatif tourne autour de la valeur de la cue, sinon de ce qui est dessous.
                 animated.extend(effect.values(phase, size, |k| values.get(k).copied().unwrap_or_else(|| under(k))));
@@ -711,7 +746,7 @@ impl Engine {
                     merged.insert(key, (priority, value, *executor));
                 }
             }
-            playback.settle(now);
+            playback.settle(clock);
         }
         let owners: HashSet<u32> = merged.values().map(|(_, _, e)| *e).collect();
         let values: HashMap<ParamKey, u16> = merged.into_iter().map(|(k, (_, v, _))| (k, v)).collect();
@@ -776,16 +811,10 @@ impl Engine {
             .collect();
 
         let state = &mut self.state;
-        let guests = self.outputs.iter().any(|b| b.guest);
-        state.guest_output.resize(if guests { state.output.len() } else { 0 }, Universe::new());
-        state.output.iter_mut().chain(&mut state.guest_output).for_each(Universe::clear);
-        if state.blackout {
-            return;
-        }
         // Grand Master : les intensités seulement, à la toute fin. Une intensité que rien ne
         // tient mais dont la valeur par défaut n'est pas nulle baisse aussi (sortie normale).
         let master = state.grand_master;
-        let guest_values = if master < 1.0 {
+        let mut guest_values = if master < 1.0 {
             let scale = |v: u16| (v as f32 * master).round() as u16;
             for (key, value) in values.iter_mut() {
                 if Self::is_intensity(&state.patch, key) {
@@ -805,6 +834,20 @@ impl Engine {
         } else {
             None
         };
+        // Park : par-dessus tout, Grand Master compris.
+        for (key, value) in &state.parked {
+            values.insert(*key, *value);
+            if let Some(guest) = guest_values.as_mut() {
+                guest.insert(*key, *value);
+            }
+        }
+        state.values.clone_from(&values);
+        let guests = self.outputs.iter().any(|b| b.guest);
+        state.guest_output.resize(if guests { state.output.len() } else { 0 }, Universe::new());
+        state.output.iter_mut().chain(&mut state.guest_output).for_each(Universe::clear);
+        if state.blackout {
+            return;
+        }
         state.patch.render(&values, &mut state.output);
         // Invité : seulement ce que Folie tient. Une valeur absente de `values` est un
         // paramètre que ni le programmer, ni ses effets, ni un executor allumé ne touche.
@@ -841,6 +884,11 @@ impl Engine {
         self.state.frame += 1;
         self.published.lock().unwrap().clone_from(&self.state);
     }
+}
+
+/// Tempo suivi par un executor : son master de vitesse, sinon celui du show.
+fn tempo_of(playback: &Playback, tempo: f32, masters: &[f32]) -> f32 {
+    playback.options.speed_master.and_then(|m| masters.get(m)).copied().unwrap_or(tempo)
 }
 
 /// Les canaux forcés à la main passent devant tout.
@@ -1559,6 +1607,113 @@ mod tests {
         engine.send(Command::SetGrandMaster(1.0));
         engine.send(Command::SetHighlight(HashMap::new()));
         assert_eq!(out(2), 0xC8, "le programmer revient");
+        engine.shutdown();
+    }
+
+    /// Pause : le fondu se fige, Go le relance là où il en était sans passer à la cue suivante.
+    #[test]
+    fn pause_freezes_the_fade_and_go_resumes_it() {
+        let key = ParamKey { fixture: folie_fixture::FixtureId(1), parameter: 0 };
+        let cue = |value: u16, fade: f32| CueState { values: HashMap::from([(key, value)]), fade, ..Default::default() };
+        let sequences: Sequences = HashMap::from([(1, Arc::new(vec![cue(0, 0.0), cue(60_000, 0.5)]))]);
+        let engine = spawn(EngineConfig { universes: 1, rate_hz: 200.0 }, Vec::new());
+        engine.send(Command::SetSequences(Arc::new(sequences)));
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let value = || engine.snapshot().stage.get(&key).copied().unwrap_or(0);
+        engine.send(Command::Pause(1));
+        wait(20);
+        assert!(!engine.snapshot().executors[&1].paused, "éteint : rien à mettre en pause");
+
+        engine.send(Command::Go(1));
+        engine.send(Command::Go(1));
+        wait(120);
+        engine.send(Command::Pause(1));
+        wait(30);
+        let frozen = value();
+        assert!(frozen > 5_000 && frozen < 50_000, "en plein fondu : {frozen}");
+        wait(300);
+        let status = engine.snapshot().executors[&1].clone();
+        assert!(status.paused);
+        assert_eq!(value(), frozen, "figé pendant la pause");
+        assert!(status.in_transition(), "la transition reste en cours");
+
+        engine.send(Command::Go(1));
+        wait(60);
+        let status = engine.snapshot().executors[&1].clone();
+        assert!(!status.paused);
+        assert_eq!(status.cue, Some(1), "Go relance sans passer à la suite");
+        assert!(value() > frozen, "le fondu reprend");
+        wait(500);
+        assert_eq!(value(), 60_000);
+
+        // Une nouvelle transition (Back) efface la pause.
+        engine.send(Command::Pause(1));
+        engine.send(Command::Back(1));
+        wait(30);
+        assert!(!engine.snapshot().executors[&1].paused);
+        engine.shutdown();
+    }
+
+    /// Un executor qui suit un master de vitesse prend son tempo au lieu de celui du show.
+    #[test]
+    fn speed_masters_drive_the_chasers_that_follow_them() {
+        let key = ParamKey { fixture: folie_fixture::FixtureId(1), parameter: 0 };
+        let cue = |value: u16| CueState { values: HashMap::from([(key, value)]), ..Default::default() };
+        let sequences: Sequences = HashMap::from([(1, Arc::new(vec![cue(1), cue(2), cue(3)]))]);
+        let engine = spawn(EngineConfig { universes: 1, rate_hz: 200.0 }, Vec::new());
+        let chaser = ChaserOptions { bpm: None, step_fade: 0.0, direction: ChaserDirection::Forward };
+        let options = |speed_master| PlaybackOptions { chaser: Some(chaser), speed_master, ..Default::default() };
+        engine.send(Command::SetTempo(6.0));
+        engine.send(Command::SetSpeedMasters(vec![120.0, 60.0]));
+        engine.send(Command::SetExecutorOptions(HashMap::from([(1, options(None))])));
+        engine.send(Command::SetSequences(Arc::new(sequences)));
+        let step = || engine.snapshot().executors[&1].step.unwrap();
+        engine.send(Command::Go(1));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(step() < 0.1, "tempo du show, 10 s par pas : {}", step());
+
+        engine.send(Command::SetExecutorOptions(HashMap::from([(1, options(Some(1)))])));
+        let before = step();
+        std::thread::sleep(Duration::from_millis(300));
+        let advanced = step() - before;
+        assert!(advanced > 0.15 && advanced < 0.6, "master 2 à 60 BPM, 1 s par pas : {advanced}");
+        engine.shutdown();
+    }
+
+    /// Park : la valeur sort par-dessus le programmer et le Grand Master ; le Blackout la coupe.
+    #[test]
+    fn parked_values_win_over_everything_but_blackout() {
+        use folie_fixture::{FixtureId, PatchedFixture, ofl};
+
+        let json = include_str!("../../../library/martin/rush-mh-6-wash.json");
+        let mh6 = Arc::new(ofl::parse(json, "martin/rush-mh-6-wash", "Martin").unwrap());
+        let mut patch = Patch::default();
+        let fixture = PatchedFixture { id: FixtureId(1), name: "MH6".into(), fixture_type: mh6, mode: 0, universe: 0, address: 1 };
+        patch.add(fixture).unwrap();
+        let dimmer = ParamKey { fixture: FixtureId(1), parameter: 1 };
+        let last = Arc::new(StdMutex::new(None));
+        let engine = spawn(
+            EngineConfig { universes: 1, rate_hz: 200.0 },
+            vec![OutputBinding { universe: 0, output: Box::new(Capture(last.clone())), guest: false }],
+        );
+        let out = |channel| {
+            std::thread::sleep(Duration::from_millis(30));
+            last.lock().unwrap().as_ref().unwrap().get(channel).unwrap()
+        };
+        engine.send(Command::SetPatch(Arc::new(patch)));
+        engine.send(Command::SetAttribute { key: dimmer, value: 0xC800 });
+        engine.send(Command::SetParked(HashMap::from([(dimmer, 0x4000)])));
+        assert_eq!(out(2), 0x40, "le park passe devant le programmer");
+        engine.send(Command::SetGrandMaster(0.0));
+        assert_eq!(out(2), 0x40, "et devant le Grand Master");
+        let snapshot = engine.snapshot();
+        assert_eq!((snapshot.values[&dimmer], snapshot.parked[&dimmer]), (0x4000, 0x4000));
+        engine.send(Command::Blackout(true));
+        assert_eq!(out(2), 0, "le Blackout coupe tout");
+        engine.send(Command::Blackout(false));
+        engine.send(Command::SetGrandMaster(1.0));
+        engine.send(Command::SetParked(HashMap::new()));
+        assert_eq!(out(2), 0xC8, "libéré : le programmer revient");
         engine.shutdown();
     }
 }

@@ -1,8 +1,8 @@
 //! Identité visuelle de Folie-DMX : palette, polices, tailles, espacements.
 //!
 //! Une couleur a toujours le même sens, dans toutes les fenêtres :
-//! rouge = programmer, ambre = executor, violet = effet, gris = valeur par
-//! défaut, jaune = sélection, vert = action principale (GO).
+//! rouge = programmer, ambre = executor, violet = effet, cyan = parqué, gris = valeur
+//! par défaut, jaune = sélection, vert = action principale (GO).
 
 use std::sync::Arc;
 
@@ -30,6 +30,7 @@ pub const MUTED: Color32 = Color32::from_rgb(139, 143, 150);
 pub const PROGRAMMER: Color32 = Color32::from_rgb(255, 90, 82);
 pub const EXECUTOR: Color32 = Color32::from_rgb(240, 166, 58);
 pub const EFFECT: Color32 = Color32::from_rgb(167, 139, 250);
+pub const PARKED: Color32 = Color32::from_rgb(72, 200, 220);
 pub const DEFAULT: Color32 = Color32::from_rgb(91, 96, 104);
 pub const SELECTION: Color32 = Color32::from_rgb(255, 209, 102);
 pub const GO: Color32 = Color32::from_rgb(63, 182, 139);
@@ -46,6 +47,8 @@ pub enum Source {
     Programmer,
     Effect,
     Executor,
+    /// Figé par Park : rien d'autre ne le change.
+    Parked,
     Default,
 }
 
@@ -55,6 +58,7 @@ impl Source {
             Self::Programmer => PROGRAMMER,
             Self::Effect => EFFECT,
             Self::Executor => EXECUTOR,
+            Self::Parked => PARKED,
             Self::Default => DEFAULT,
         }
     }
@@ -64,11 +68,12 @@ impl Source {
             Self::Programmer => "Programmer",
             Self::Effect => "Effet",
             Self::Executor => "Executor",
+            Self::Parked => "Parqué",
             Self::Default => "Par défaut",
         }
     }
 
-    pub const ALL: [Source; 4] = [Self::Programmer, Self::Executor, Self::Effect, Self::Default];
+    pub const ALL: [Source; 5] = [Self::Programmer, Self::Executor, Self::Effect, Self::Parked, Self::Default];
 }
 
 /// Police des titres et des boutons importants.

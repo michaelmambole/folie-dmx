@@ -112,6 +112,9 @@ pub struct PlaybackOptions {
     pub mib: bool,
     pub swop_protect: bool,
     pub kill_protect: bool,
+    /// Master de vitesse suivi (index) au lieu du tempo du show, pour les effets calés sur
+    /// le tempo et le chenillard qui le suit.
+    pub speed_master: Option<usize>,
 }
 
 impl Default for PlaybackOptions {
@@ -131,6 +134,7 @@ impl Default for PlaybackOptions {
             mib: false,
             swop_protect: false,
             kill_protect: false,
+            speed_master: None,
         }
     }
 }
@@ -183,6 +187,8 @@ pub struct ExecutorStatus {
     pub manual: Option<f32>,
     /// La cue suivante part toute seule (Follow, Wait) : (son index, secondes restantes).
     pub auto_next: Option<(usize, f32)>,
+    /// En pause : fondus, attentes, chenillard et effets sont figés.
+    pub paused: bool,
 }
 
 impl ExecutorStatus {
@@ -223,6 +229,8 @@ pub(crate) struct Playback {
     /// La cue en cours a été lancée vers l'avant (Go, Goto, départ, Follow) : une cue
     /// suivante en Follow ou en Wait partira toute seule. Back, Off, Flash ne l'arment pas.
     pub(crate) armed: bool,
+    /// En pause depuis cet instant : le temps de l'executor ne s'écoule plus.
+    paused: Option<Instant>,
 }
 
 impl Playback {
@@ -246,6 +254,32 @@ impl Playback {
             manual: None,
             manual_origin: 0.0,
             armed: false,
+            paused: None,
+        }
+    }
+
+    /// Heure de l'executor : figée pendant une pause.
+    pub(crate) fn clock(&self, now: Instant) -> Instant {
+        self.paused.unwrap_or(now)
+    }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused.is_some()
+    }
+
+    /// Met en pause ce qui tourne (rien si l'executor est éteint), ou reprend.
+    pub(crate) fn toggle_pause(&mut self, now: Instant) {
+        if self.paused.is_some() {
+            self.resume(now);
+        } else if self.cue.is_some() {
+            self.paused = Some(now);
+        }
+    }
+
+    /// Reprend là où la pause avait figé l'executor.
+    pub(crate) fn resume(&mut self, now: Instant) {
+        if let Some(at) = self.paused.take() {
+            self.started += now.saturating_duration_since(at);
         }
     }
 
@@ -450,7 +484,9 @@ impl Playback {
         under: impl Fn(&ParamKey) -> u16,
     ) {
         let Transition { now, activated, timing } = transition;
-        self.from = self.values(cues, now, is_intensity, under);
+        // Une transition part de ce qui est tenu, figé par la pause s'il y en a une.
+        self.from = self.values(cues, self.clock(now), is_intensity, under);
+        self.paused = None;
         self.cue = cue;
         if cue.is_some() {
             self.last = cue;
@@ -501,7 +537,8 @@ impl Playback {
     ) {
         let Some(target) = self.cue.and_then(|c| cues.get(c)) else { return };
         let Transition { now, activated, .. } = transition;
-        let current = self.values(cues, now, &is_intensity, &under);
+        let current = self.values(cues, self.clock(now), &is_intensity, &under);
+        self.paused = None;
         self.from = current.into_iter().map(|(k, v)| if is_intensity(&k) { (k, v) } else { (k, under(&k)) }).collect();
         (self.fade, self.delay, self.times) = (target.fade, target.delay, target.times.clone());
         self.manual = None;
@@ -529,6 +566,7 @@ impl Playback {
     }
 
     pub(crate) fn status(&self, now: Instant, cues: &[CueState]) -> ExecutorStatus {
+        let now = self.clock(now);
         ExecutorStatus {
             cue: self.cue,
             progress: self.progress(now),
@@ -544,6 +582,7 @@ impl Playback {
             auto_next: self
                 .auto_next(cues)
                 .map(|(next, at)| (next, at.saturating_duration_since(now).as_secs_f32())),
+            paused: self.paused.is_some(),
         }
     }
 }

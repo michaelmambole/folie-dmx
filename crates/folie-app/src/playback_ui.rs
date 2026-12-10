@@ -33,6 +33,13 @@ fn transition_bar(ui: &mut egui::Ui, status: Option<&ExecutorStatus>, width: f32
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, BAR_HEIGHT), egui::Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
+    // En pause : tout est figé, la jauge le dit en ambre.
+    if status.is_some_and(|s| s.paused) {
+        painter.rect_filled(rect, 3.0, DELAY.gamma_multiply(0.45));
+        painter.rect_stroke(rect, 3.0, egui::Stroke::new(1.0, DELAY), egui::StrokeKind::Inside);
+        painter.text(rect.center(), egui::Align2::CENTER_CENTER, "pause", egui::FontId::proportional(11.0), Color32::WHITE);
+        return;
+    }
     // Chenillard : avancement du pas ; crossfade : position du fader dans la transition.
     let steady = status.and_then(|s| match (s.step, s.manual, s.cue) {
         (Some(step), _, Some(cue)) => Some((step, format!("pas {}/{}", cue + 1, s.cue_count))),
@@ -466,6 +473,10 @@ fn playing_options(ui: &mut egui::Ui, mode: &mut ExecutorMode, o: &mut ExecutorO
     ui.add_space(4.0);
     theme::section(ui, "Chenillard");
     ui.checkbox(&mut o.chaser, "Chenillard (les cues défilent seules)");
+    let followed = match o.speed_master {
+        Some(m) => format!("Suivre le master de vitesse {m}"),
+        None => "Suivre le tempo du show".to_string(),
+    };
     ui.add_enabled_ui(o.chaser, |ui| {
         let c = &mut o.chaser_settings;
         ui.horizontal(|ui| {
@@ -477,7 +488,7 @@ fn playing_options(ui: &mut egui::Ui, mode: &mut ExecutorMode, o: &mut ExecutorO
                 ui.weak(format!("= {} s par pas", decimal(60.0 / c.bpm.max(1.0))));
             }
         });
-        ui.checkbox(&mut c.follow_tempo, "Suivre le tempo du show");
+        ui.checkbox(&mut c.follow_tempo, followed);
         ui.horizontal(|ui| {
             let label = ui.label("Fondu entre pas");
             let mut percent = c.step_fade * 100.0;
@@ -496,6 +507,18 @@ fn playing_options(ui: &mut egui::Ui, mode: &mut ExecutorMode, o: &mut ExecutorO
             }
         });
     });
+
+    ui.add_space(4.0);
+    theme::section(ui, "Tempo");
+    ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(&mut o.speed_master, None, "Show").on_hover_text("Tempo du show (fenêtre Effets)");
+        for m in 1..=folie_show::SPEED_MASTERS as u8 {
+            ui.selectable_value(&mut o.speed_master, Some(m), format!("M{m}"))
+                .on_hover_text(format!("Master de vitesse {m} (fenêtre Effets, ou Speed {m} At <BPM>)"));
+        }
+    });
+    let hint = "Pour les effets calés sur le tempo, et le chenillard qui suit le tempo.";
+    ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(theme::MUTED)).wrap());
 
     ui.add_space(4.0);
     theme::section(ui, "Fader");
@@ -576,6 +599,9 @@ fn option_tags(options: &ExecutorOptions) -> String {
     if options.chaser {
         let c = options.chaser_settings;
         tags.push(if c.follow_tempo { "chenillard tempo".to_string() } else { format!("chenillard {:.0}", c.bpm) });
+    }
+    if let Some(m) = options.speed_master {
+        tags.push(format!("vitesse M{m}"));
     }
     if options.wrap {
         tags.push("boucle".to_string());
@@ -1392,6 +1418,7 @@ pub fn main_go(ui: &mut egui::Ui, console: &mut Console, with_name: bool) -> Act
         Label,
         Name,
         Back,
+        Pause,
         Go,
     }
     let executor = console.selected_executor();
@@ -1401,7 +1428,8 @@ pub fn main_go(ui: &mut egui::Ui, console: &mut Console, with_name: bool) -> Act
         .map(|(_, s)| s.name.clone())
         .or_else(|| console.executor_macro(executor).map(|(_, m)| m.name.clone()))
         .unwrap_or_else(|| "vide".into());
-    let mut pieces = vec![Piece::Label, Piece::Name, Piece::Back, Piece::Go];
+    let mut pieces = vec![Piece::Label, Piece::Name, Piece::Back, Piece::Pause, Piece::Go];
+    let paused = console.engine().snapshot().executors.get(&executor).is_some_and(|s| s.paused);
     if !with_name {
         pieces.remove(1);
     }
@@ -1421,6 +1449,29 @@ pub fn main_go(ui: &mut egui::Ui, console: &mut Console, with_name: bool) -> Act
             Piece::Back => {
                 if ui.button("Back").on_hover_text(format!("GO principal : Back executor {label}")).clicked() {
                     action = Some(console.back(Some(executor)));
+                }
+            }
+            Piece::Pause => {
+                let button = if paused {
+                    egui::Button::new(RichText::new("Pause").color(Color32::from_rgb(40, 25, 5))).fill(DELAY)
+                } else {
+                    egui::Button::new("Pause")
+                };
+                let help = if paused {
+                    format!("Executor {label} en pause : clic, P ou GO pour reprendre")
+                } else {
+                    format!("Figer l'executor {label} : fondu, attente, chenillard, effets (P)")
+                };
+                // Un écart du côté de GO : on ne fige pas la scène en visant GO.
+                let rtl = ui.layout().prefer_right_to_left();
+                if rtl {
+                    ui.add_space(14.0);
+                }
+                if ui.add(button).on_hover_text(help).clicked() {
+                    action = Some(console.pause(Some(executor)));
+                }
+                if !rtl {
+                    ui.add_space(14.0);
                 }
             }
             Piece::Go => {

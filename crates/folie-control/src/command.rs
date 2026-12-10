@@ -20,13 +20,14 @@
 //! GrandMaster At 80   GrandMaster At + 10
 //! Copy Cue 3 At 5   Move Cue 3 At 2.5   Copy Cue 3 At 5 Tracking
 //! Oops   Highlight   Highlight Off   Next   Previous   All
+//! Pause   Pause Executor 3   Fixture 5 Park   Unpark   Unpark All   Speed 2 At 96
 //! ```
 //!
 //! Les mots-clés sont insensibles à la casse et s'abrègent tant qu'il n'y a
 //! pas d'ambiguïté : `fi 1 th 4 at 50`.
 
 use folie_fixture::{FeatureGroup, FixtureId, Target};
-use folie_show::{CueNumber, CueTrigger, MAX_PAGE, SLOTS_PER_PAGE};
+use folie_show::{CueNumber, CueTrigger, MAX_PAGE, SLOTS_PER_PAGE, SPEED_MASTERS};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -78,12 +79,17 @@ pub enum Keyword {
     Previous,
     Copy,
     Move,
+    Pause,
+    Park,
+    Unpark,
+    Speed,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
 /// « fi », « p » et « b » restent Fixture, Preset et Back malgré Fix, Page et Block ;
-/// « gr » reste Group malgré GrandMaster, qui s'abrège « gm ».
-pub(crate) const ALIASES: [(&str, Keyword); 11] = [
+/// « gr » reste Group malgré GrandMaster, qui s'abrège « gm » ; « pa » reste Page malgré
+/// Pause et Park.
+pub(crate) const ALIASES: [(&str, Keyword); 12] = [
     ("m", Keyword::Macro),
     ("g", Keyword::Group),
     ("gr", Keyword::Group),
@@ -93,11 +99,12 @@ pub(crate) const ALIASES: [(&str, Keyword); 11] = [
     ("eff", Keyword::Effect),
     ("fi", Keyword::Fixture),
     ("p", Keyword::Preset),
+    ("pa", Keyword::Page),
     ("b", Keyword::Back),
     ("o", Keyword::Off),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 43] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 47] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -141,6 +148,10 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 43] = [
     ("previous", Keyword::Previous),
     ("copy", Keyword::Copy),
     ("move", Keyword::Move),
+    ("pause", Keyword::Pause),
+    ("park", Keyword::Park),
+    ("unpark", Keyword::Unpark),
+    ("speed", Keyword::Speed),
 ];
 
 impl Keyword {
@@ -189,6 +200,10 @@ impl Keyword {
             Self::Previous => "Previous",
             Self::Copy => "Copy",
             Self::Move => "Move",
+            Self::Pause => "Pause",
+            Self::Park => "Park",
+            Self::Unpark => "Unpark",
+            Self::Speed => "Speed",
         }
     }
 
@@ -412,6 +427,16 @@ pub enum Command {
     CopyCue { from: CueNumber, to: CueNumber, tracking: bool },
     /// `Move Cue 3 At 2.5`.
     MoveCue { from: CueNumber, to: CueNumber, tracking: bool },
+    /// `Pause` : fige l'executor (fondus, attentes, chenillard, effets), ou le relance.
+    Pause(Option<ExecutorRef>),
+    /// `Fixture 5 Park` ou `Park Fixture 5` : la sélection reste à sa valeur de sortie.
+    Park(Option<Selection>),
+    /// `Fixture 5 Unpark` : la libère.
+    Unpark(Option<Selection>),
+    /// `Unpark All` : libère tout ce qui est parqué.
+    UnparkAll,
+    /// `Speed 2 At 96` : tempo d'un master de vitesse, en BPM.
+    SpeedMaster(usize, f32),
 }
 
 struct Parser {
@@ -671,6 +696,27 @@ impl Parser {
                 self.position += 1;
                 Command::Assert(self.optional_executor()?)
             }
+            Some(Token::Keyword(Keyword::Pause)) => {
+                self.position += 1;
+                Command::Pause(self.optional_executor()?)
+            }
+            Some(Token::Keyword(Keyword::Speed)) => {
+                self.position += 1;
+                let master = self.integer("numéro de master de vitesse")?;
+                if !(1..=SPEED_MASTERS as u32).contains(&master) {
+                    return Err(SyntaxError(format!("master de vitesse invalide : {master} (1 à {SPEED_MASTERS})")));
+                }
+                if !self.eat(Keyword::At) {
+                    return Err(SyntaxError(format!("Speed {master} At <BPM> attendu")));
+                }
+                let text = self.number("tempo en BPM")?;
+                let bpm = text
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|b| (1.0..=999.0).contains(b))
+                    .ok_or_else(|| SyntaxError(format!("tempo invalide : {text} (1 à 999 BPM)")))?;
+                Command::SpeedMaster(master as usize, bpm)
+            }
             Some(Token::Keyword(Keyword::Effect)) => {
                 self.position += 1;
                 Command::ApplyEffect(self.integer("numéro d'effet")?)
@@ -865,6 +911,24 @@ impl Parser {
                 let selection = self.selection()?;
                 if self.eat(Keyword::Release) {
                     return self.end(Command::Release(selection));
+                }
+                // `Fixture 5 Park` ou `Park Fixture 5`.
+                if self.eat(Keyword::Park) {
+                    let selection = match selection {
+                        Some(selection) => Some(selection),
+                        None => self.selection()?,
+                    };
+                    return self.end(Command::Park(selection));
+                }
+                if self.eat(Keyword::Unpark) {
+                    if selection.is_none() && self.eat(Keyword::All) {
+                        return self.end(Command::UnparkAll);
+                    }
+                    let selection = match selection {
+                        Some(selection) => Some(selection),
+                        None => self.selection()?,
+                    };
+                    return self.end(Command::Unpark(selection));
                 }
                 let attribute = if self.eat(Keyword::Attribute) {
                     let name = self.text().ok_or_else(|| SyntaxError("nom d'attribut entre guillemets attendu : Attribute \"Pan\"".into()))?;
@@ -1081,6 +1145,18 @@ mod tests {
         assert_eq!(parse("Update Executor 4 Cue 2"), Ok(Command::Update { executor: Some(here(4)), cue: Some(cue("2")) }));
         assert_eq!(parse("off all"), Ok(Command::OffAll));
         assert_eq!(parse("Tempo 128"), Ok(Command::SetTempo(128.0)));
+        assert_eq!(parse("Speed 2 At 96.5"), Ok(Command::SpeedMaster(2, 96.5)));
+        assert!(parse("Speed 5 At 96").is_err());
+        assert!(parse("Speed 2 96").is_err());
+        assert_eq!(parse("Pause"), Ok(Command::Pause(None)));
+        assert_eq!(parse("pau exec 3"), Ok(Command::Pause(Some(ExecutorRef { page: None, slot: 3 }))));
+        let five = || Some(Selection { items: vec![(true, Item::Target(fixture(5)))] });
+        assert_eq!(parse("Fixture 5 Park"), Ok(Command::Park(five())));
+        assert_eq!(parse("Park Fixture 5"), Ok(Command::Park(five())));
+        assert_eq!(parse("Park"), Ok(Command::Park(None)));
+        assert_eq!(parse("Fixture 5 Unpark"), Ok(Command::Unpark(five())));
+        assert_eq!(parse("Unpark All"), Ok(Command::UnparkAll));
+        assert!(parse("Park 3").is_err());
         assert!(parse("Tempo 0").is_err());
         assert!(parse("e 1").unwrap_err().0.contains("ambigu"), "Effect ou Executor");
     }

@@ -179,6 +179,7 @@ fn playback_options(o: &ExecutorOptions) -> PlaybackOptions {
         mib: o.mib,
         swop_protect: o.swop_protect,
         kill_protect: o.kill_protect,
+        speed_master: o.speed_master.and_then(|m| (m as usize).checked_sub(1)),
     }
 }
 
@@ -669,6 +670,23 @@ impl Console {
         let executor = self.executor_with_sequence(executor)?;
         self.engine.send(EngineCommand::Off(executor));
         Ok(Outcome::info(format!("Executor {executor} éteint", executor = executor_label(executor))))
+    }
+
+    /// Pause : fondus, attentes, chenillard et effets de l'executor se figent ; Pause ou Go
+    /// les relance là où ils en étaient.
+    pub fn pause(&self, executor: Option<u32>) -> Result<Outcome, CommandError> {
+        let executor = self.executor_with_sequence(executor)?;
+        let label = executor_label(executor);
+        let status = self.engine.snapshot().executors.get(&executor).cloned().unwrap_or_default();
+        if !status.paused && status.cue.is_none() {
+            return invalid(format!("l'executor {label} est éteint : rien à mettre en pause"));
+        }
+        self.engine.send(EngineCommand::Pause(executor));
+        Ok(Outcome::info(if status.paused {
+            format!("Executor {label} relancé")
+        } else {
+            format!("Executor {label} en pause (Pause ou Go pour reprendre)")
+        }))
     }
 
     /// Assert : l'executor reprend la main sur ce qu'il tient.

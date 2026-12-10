@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use folie_engine::{Command as EngineCommand, EffectInstance, EffectLine as EngineLine, Rate, Waveform as EngineWave};
 use folie_fixture::{ParamKey, Patch};
-use folie_show::{Effect, EffectRate, Waveform, effects::templates};
+use folie_show::{DEFAULT_TEMPO, Effect, EffectRate, SPEED_MASTERS, Waveform, effects::templates};
 
 use crate::{CommandError, Console, Outcome, invalid};
 
@@ -185,6 +185,33 @@ impl Console {
     pub fn tap_tempo(&mut self) -> Option<Outcome> {
         let bpm = self.taps.tap(Instant::now())?;
         Some(self.set_tempo(bpm))
+    }
+
+    /// Tempo du master de vitesse `master` (1 à 4).
+    pub fn speed_master(&self, master: usize) -> Option<f32> {
+        self.show.speed_masters.get(master.checked_sub(1)?).copied()
+    }
+
+    /// `Speed 2 At 96` : tempo d'un master de vitesse (1 à 4).
+    pub fn set_speed_master(&mut self, master: usize, bpm: f32) -> Result<Outcome, CommandError> {
+        let Some(slot) = master.checked_sub(1).and_then(|m| self.show.speed_masters.get_mut(m)) else {
+            return invalid(format!("master de vitesse {master} inexistant (1 à {SPEED_MASTERS})"));
+        };
+        *slot = if bpm.is_finite() { bpm.clamp(1.0, 999.0) } else { DEFAULT_TEMPO };
+        let bpm = *slot;
+        self.send_speed_masters();
+        Ok(Outcome::changed(format!("Master de vitesse {master} à {bpm:.1} BPM")))
+    }
+
+    /// Tap sur un master de vitesse : à partir de la deuxième frappe.
+    pub fn tap_speed_master(&mut self, master: usize) -> Option<Outcome> {
+        let taps = self.master_taps.get_mut(master.checked_sub(1)?)?;
+        let bpm = taps.tap(Instant::now())?;
+        self.set_speed_master(master, bpm).ok()
+    }
+
+    pub(crate) fn send_speed_masters(&self) {
+        self.engine.send(EngineCommand::SetSpeedMasters(self.show.speed_masters.to_vec()));
     }
 }
 

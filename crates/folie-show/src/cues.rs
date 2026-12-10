@@ -454,6 +454,9 @@ pub struct ExecutorOptions {
     pub kill_protect: bool,
     /// Couleur de repère (rouge, vert, bleu), sans effet sur la lumière ; `None` : aucune.
     pub color: Option<[u8; 3]>,
+    /// Master de vitesse suivi (1 à 4) au lieu du tempo du show : effets calés sur le tempo
+    /// et chenillard qui suit le tempo. `None` : le tempo du show.
+    pub speed_master: Option<u8>,
 }
 
 impl Default for ExecutorOptions {
@@ -476,6 +479,7 @@ impl Default for ExecutorOptions {
             swop_protect: false,
             kill_protect: false,
             color: None,
+            speed_master: None,
         }
     }
 }

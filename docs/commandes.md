@@ -221,6 +221,8 @@ On le choisit :
 | `Executor 3 At 50` | son fader à 50 % |
 | `Assert` | l'executor sélectionné reprend la main sur ce qu'il tient |
 | `Assert Executor 3` | idem pour l'executor 3 |
+| `Pause` | fige l'executor sélectionné : fondu, attente, chenillard et effets ; `Pause` ou `Go` le relance |
+| `Pause Executor 3` | idem pour l'executor 3 |
 | `Fix Executor 3` | fixe l'executor 3 sur toutes les pages, ou le défixe |
 | `Block Cue 3` | écrit en dur dans la cue 3 les valeurs qu'elle suit |
 | `Unblock Cue 3` | retire de la cue 3 les valeurs identiques à celles qu'elle suivrait |
@@ -228,6 +230,17 @@ On le choisit :
 | `Page +` | page suivante |
 | `Page -` | page précédente |
 | `Tempo 128` | tempo des chenillards et des effets, de 1 à 999 BPM |
+| `Speed 2 At 96` | master de vitesse 2 à 96 BPM (masters 1 à 4) |
+
+Pendant une pause, la jauge de l'executor passe en ambre et affiche « pause ». Go relance
+la transition là où elle s'était arrêtée, sans passer à la cue suivante. Back, Off ou Goto
+lèvent la pause et partent de ce qui était figé.
+
+**Masters de vitesse.** Un executor suit par défaut le tempo du show. Dans ses réglages
+(clic droit sur son numéro, rubrique Tempo), il peut suivre l'un des 4 masters de vitesse.
+Cela vaut pour ses effets calés sur le tempo et pour son chenillard quand il suit le tempo.
+Les masters se règlent dans la fenêtre Effets, au clavier ou au Tap, ou par `Speed`.
+Deux chenillards peuvent ainsi tourner à deux vitesses sans toucher au tempo des autres.
 
 Chaque page a 20 places : 1 à 10 avec fader, 11 à 20 en boutons. Il y a 99 pages.
 Sans page, un executor fixé l'emporte sur celui de la page en cours.
@@ -276,6 +289,23 @@ Double-clic sur le fader GM : retour à 100 %. Il se pilote aussi :
 Sa valeur est gardée dans les réglages de l'ordinateur, pas dans le show : un show ouvert
 sur une autre machine ne sort pas plus sombre que prévu. En dessous de 100 %, « GM » passe
 en ambre dans la barre du haut.
+
+## Park : figer des projecteurs
+
+Un paramètre parqué sort à sa valeur actuelle, quoi que fassent le programmer, les
+executors, les effets ou le Grand Master. Seul le Blackout le coupe. Sert aux servitudes
+(lumière de travail, machine à fumée) ou à garder un projecteur en place pendant un réglage.
+
+| Commande | Effet |
+|---|---|
+| `Fixture 5 Park` | la fixture 5 garde ce qu'elle sort, tous paramètres |
+| `Park Fixture 5` | idem |
+| `Park` | parque la sélection (ou la touche **Park** du Programmer) |
+| `Fixture 5 Unpark` | la libère |
+| `Unpark All` | libère tout ce qui est parqué |
+
+Le park est enregistré dans le show. Les fixtures parquées portent la marque « park »
+dans les fenêtres Fixtures et Patch.
 
 ## Macros
 
@@ -330,6 +360,7 @@ les autres partent en Art-Net.
 | Group | `g`, `gr` |
 | GrandMaster | `gm` |
 | Preset | `p` |
+| Page | `pa` |
 | Thru | `t` |
 | Back | `b` |
 | Off | `o` |
@@ -348,11 +379,12 @@ Hors de la ligne de commande :
 | Touche | Effet |
 |---|---|
 | Espace | Go de l'executor sélectionné |
+| P | Pause de l'executor sélectionné, ou reprise |
 | S | arme Store : le clic suivant sur un groupe, un preset, une cue ou un executor y enregistre (Échap désarme) |
 | B | Blackout |
 | H | Highlight |
 | flèche droite, flèche gauche | Next, Previous : fixture suivante, précédente de la sélection |
-| R | le programmer lâche la sélection |
+| R | Retirer : le programmer lâche la sélection |
 | Maj-R | Release : la sélection est marquée relâchée, pour la prochaine cue |
 | F1 | cette aide |
 
@@ -382,6 +414,5 @@ récupérer des modifications non enregistrées après un arrêt brutal.
 
 ## Ce qui manque par rapport à la grandMA2
 
-Pas encore d'Assign. Une seule valeur par
-commande (`At 50`, pas de `At 0 Thru 100`). Les cues se rangent sur la séquence de
+Pas encore d'Assign, ni de MAtricks (un projecteur sur deux, blocs, miroir). Les cues se rangent sur la séquence de
 l'executor sélectionné, sans `Sequence 3` en ligne de commande.

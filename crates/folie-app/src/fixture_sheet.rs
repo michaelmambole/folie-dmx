@@ -57,9 +57,10 @@ pub struct LiveRow {
     pub effects: Vec<String>,
 }
 
-/// La source la plus parlante d'un ensemble de paramètres : effet, puis programmer, puis executor.
+/// La source la plus parlante d'un ensemble de paramètres : park, effet, puis programmer, puis executor.
 fn strongest(sources: impl IntoIterator<Item = Source>) -> Source {
     let rank = |s: &Source| match s {
+        Source::Parked => 4,
         Source::Effect => 3,
         Source::Programmer => 2,
         Source::Executor => 1,

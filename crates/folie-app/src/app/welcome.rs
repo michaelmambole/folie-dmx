@@ -9,11 +9,12 @@ use crate::theme;
 use crate::workspace::WindowKind;
 
 /// Touches de la console, hors fenêtres.
-const KEYS: [(&str, &str); 6] = [
+const KEYS: [(&str, &str); 7] = [
     ("Espace", "GO de l'executor sélectionné"),
+    ("P", "Pause de l'executor sélectionné"),
     ("S", "Store"),
     ("B", "Blackout"),
-    ("R", "Relâcher la sélection"),
+    ("R", "Retirer la sélection du programmer"),
     ("Maj R", "Release (pour enregistrer)"),
     ("Échap", "Désarmer Store"),
 ];

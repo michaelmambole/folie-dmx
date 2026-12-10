@@ -257,7 +257,7 @@ impl FolieApp {
         if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::B)) {
             self.toggle_blackout();
         }
-        // Maj-R : Release (la sélection est marquée relâchée, pour Store) ; R : Relâcher (le
+        // Maj-R : Release (la sélection est marquée relâchée, pour Store) ; R : Retirer (le
         // programmer lâche la sélection). Maj-R d'abord : R accepterait aussi la touche Maj.
         if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::R)) {
             let result = self.console.release_in_programmer();
@@ -265,12 +265,17 @@ impl FolieApp {
         } else if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::R)) {
             let count = self.console.selection().len();
             self.console.release_selection();
-            let message = format!("{count} cible(s) relâchée(s) : le programmer ne les tient plus");
+            let message = format!("{count} cible(s) retirée(s) du programmer");
             self.command_line.feedback = Some((true, message));
         }
         // Espace : le GO principal, sur l'executor sélectionné.
         if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
             let result = self.console.press(self.console.selected_executor());
+            self.command_line.report(result);
+        }
+        // P : Pause (ou reprise) de l'executor sélectionné.
+        if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::P)) {
+            let result = self.console.pause(Some(self.console.selected_executor()));
             self.command_line.report(result);
         }
         // H : Highlight ; flèches : Next et Previous dans la sélection.

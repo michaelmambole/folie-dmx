@@ -905,13 +905,19 @@ impl eframe::App for FolieApp {
         if command_changed {
             self.mark_dirty();
         }
-        egui::CentralPanel::default().show(ui, |ui| {
+        let programmer = egui::CentralPanel::default().show(ui, |ui| {
             if self.console.selection().is_empty() {
                 self.welcome(ui);
+                None
             } else {
-                self.fixtures_view.attribute_panel(ui, &mut self.console, &self.snapshot, self.display);
+                self.fixtures_view.attribute_panel(ui, &mut self.console, &self.snapshot, self.display)
             }
         });
+        if let Some(result) = programmer.inner
+            && self.command_line.report(result)
+        {
+            self.mark_dirty();
+        }
         self.show_windows(&ctx);
         self.gesture_checkpoint(&ctx);
 
@@ -1074,12 +1080,12 @@ mod tests {
         harness.run_steps(2);
         harness.get_by_role_and_label(Role::Slider, "Pan");
 
-        // R : Relâcher, le programmer lâche la sélection ; Maj-R : Release, pour Store.
+        // R : Retirer, le programmer lâche la sélection ; Maj-R : Release, pour Store.
         assert!(!harness.state().console.programmer().is_empty());
         harness.key_press(egui::Key::R);
         harness.run_steps(2);
         assert!(harness.state().console.programmer().is_empty(), "R relâche la sélection");
-        harness.get_by_label("4 cible(s) relâchée(s) : le programmer ne les tient plus");
+        harness.get_by_label("4 cible(s) retirée(s) du programmer");
         harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::R);
         harness.run_steps(2);
         assert!(!harness.state().console.released().is_empty(), "Maj-R marque la sélection relâchée");
@@ -1389,6 +1395,59 @@ mod tests {
         // Pan de la MH 6 sur le canal 10 : 25 % devient 75 % à la sortie.
         assert_eq!((output(&harness, 10), output(&harness, 24)), (191, 191));
         assert!(harness.state().file.dirty, "le show est à enregistrer");
+    }
+
+    #[test]
+    fn pause_beside_the_main_go_and_park_marks() {
+        let mut harness = patch_harness();
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 2);
+        harness.get_by_label("Aucune").click();
+        harness.run_steps(2);
+        command(&mut harness, "Fixture 1 At 0");
+        command(&mut harness, "Store Cue 1");
+        command(&mut harness, "Fixture 1 At 100");
+        command(&mut harness, "Store Cue 2 Fade 2");
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Go");
+        command(&mut harness, "Go");
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        // Échap rend le clavier à la console : P tapé dans la commande resterait une lettre.
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        harness.key_press(egui::Key::P);
+        settle(&mut harness);
+        assert!(harness.state().snapshot.executors[&1].paused, "en pause, à la touche P");
+        let frozen = output(&harness, 2);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(output(&harness, 2), frozen, "le fondu est figé");
+
+        // Park : la fixture 2 garde sa valeur, marquée dans le patch.
+        command(&mut harness, "Fixture 2 At 60");
+        harness.key_press(egui::Key::Escape);
+        harness.get_by_label("Park").click();
+        settle(&mut harness);
+        assert!(harness.state().file.dirty, "le park est enregistré dans le show");
+        harness.get_by_label("Unpark");
+        command(&mut harness, "Fixture 2 At 0");
+        settle(&mut harness);
+        assert_eq!(output(&harness, 16), 153, "parquée à 60 %");
+        harness.get_by_label("2 · Rush MH 6 Wash 2 · 1.015–028 · park");
+        // La fenêtre Programmer relit la valeur parquée, même sur une copie du paramètre.
+        let state = harness.state();
+        let fixture = state.console.show.patch.get(FixtureId(2)).unwrap();
+        let dimmer = fixture.mode().parameters[1].clone();
+        let shown = crate::fixtures::shown_value(&state.console, &state.snapshot, fixture, 1, &dimmer);
+        assert_eq!(shown.map(|v| v >> 8), Some(153));
+        let key = folie_fixture::ParamKey { fixture: FixtureId(2), parameter: 1 };
+        assert_eq!(crate::fixtures::source_of(&state.console, &state.snapshot, key, false), theme::Source::Parked);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("pause-park.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+
+        harness.get_by_label("Pause").click();
+        settle(&mut harness);
+        assert!(!harness.state().snapshot.executors[&1].paused, "relancé");
     }
 
     #[test]
@@ -3546,6 +3605,14 @@ mod tests {
         settle(&mut harness);
         assert!(harness.state().console.tempo() > 120.0, "deux taps rapprochés : tempo rapide");
         assert!(harness.state().file.dirty, "le tempo est enregistré dans le show");
+        let tempo = harness.state().console.tempo();
+        harness.get_by_label("Tap M2").click();
+        harness.run_steps(1);
+        harness.get_by_label("Tap M2").click();
+        settle(&mut harness);
+        let console = &harness.state().console;
+        assert!(console.speed_master(2).unwrap() > 120.0, "master 2 tapé");
+        assert_eq!((console.speed_master(1), console.tempo()), (Some(120.0), tempo), "le reste ne bouge pas");
 
         if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
             let path = std::path::Path::new(&dir).join("effects.png");
@@ -3860,7 +3927,12 @@ mod tests {
         harness.get_all_by_label("Kill").nth(1).unwrap().click(); // celui des protections
         harness.run_steps(2);
         harness.get_by_label("= 0,50 s par pas");
+        harness.get_by_label("Suivre le tempo du show");
+        harness.get_by_label("M2").click();
+        harness.run_steps(2);
+        harness.get_by_label("Suivre le master de vitesse 2");
         let x = harness.state().console.show.executors[&1];
+        assert_eq!(x.options.speed_master, Some(2));
         assert_eq!(x.mode, folie_show::ExecutorMode::Swop, "le dernier mode cliqué");
         assert!(x.options.chaser && x.options.ooo);
         assert!(x.options.kill_protect, "« Kill » de la colonne Protections");
@@ -3871,7 +3943,7 @@ mod tests {
         }
         harness.key_press(egui::Key::Escape);
         harness.run_steps(2);
-        harness.get_by_label("Swop · chenillard 120 · Ooo");
+        harness.get_by_label("Swop · chenillard 120 · vitesse M2 · Ooo");
 
         // Le chenillard tourne : les deux cues défilent.
         let options = folie_show::ExecutorOptions { chaser: true, ..Default::default() };

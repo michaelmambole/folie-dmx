@@ -53,6 +53,7 @@ Une ligne par fixture : numéro, nom, type, mode, univers, adresse et nombre de 
   « P/T éch. »). La correction se fait à la sortie : le programmer, les presets, les
   effets et les cues gardent les valeurs d'un appareil posé droit, si bien qu'une même
   position vaut pour des lyres montées différemment.
+- Une fixture parquée (`Park`) porte la marque « park » à côté de son nom.
 - **Supprimer (n)** retire les fixtures sélectionnées du patch.
 
 Comme toute modification du patch, ces opérations s'annulent avec **Oops** (Cmd Z / Ctrl Z).

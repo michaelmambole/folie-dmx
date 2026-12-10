@@ -84,7 +84,15 @@ pub struct Show {
     pub sound: sound::SoundSetup,
     /// Sons à jouer, par numéro.
     pub sounds: BTreeMap<u32, media::Sound>,
+    /// Tempos des masters de vitesse, en BPM : un executor peut en suivre un au lieu du tempo
+    /// du show (voir [`ExecutorOptions::speed_master`]).
+    pub speed_masters: [f32; SPEED_MASTERS],
+    /// Park : paramètres figés à la sortie, par fixture et par nom de paramètre.
+    pub parked: BTreeMap<FixtureId, BTreeMap<String, u16>>,
 }
+
+/// Nombre de masters de vitesse.
+pub const SPEED_MASTERS: usize = 4;
 
 /// Une macro : des lignes de commande jouées dans l'ordre ; `Wait 2` attend 2 secondes.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -121,6 +129,8 @@ impl Default for Show {
             osc_destinations: BTreeMap::new(),
             sounds: BTreeMap::new(),
             sound: sound::SoundSetup::default(),
+            speed_masters: [DEFAULT_TEMPO; SPEED_MASTERS],
+            parked: BTreeMap::new(),
         }
     }
 }
@@ -257,6 +267,12 @@ struct ShowFile {
     /// Numéro -> son ; chemins relatifs au dossier du show quand ils y sont.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sounds: BTreeMap<String, media::Sound>,
+    /// BPM des masters de vitesse ; absent : tous au tempo par défaut.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    speed_masters: Vec<f32>,
+    /// Fixture -> paramètre -> valeur parquée.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parked: BTreeMap<String, BTreeMap<String, u16>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -373,6 +389,9 @@ struct OptionsEntry {
     /// Couleur de repère, « #rrggbb ».
     #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<String>,
+    /// Master de vitesse suivi, de 1 à 4.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed_master: Option<u8>,
 }
 
 impl Default for OptionsEntry {
@@ -404,6 +423,7 @@ impl OptionsEntry {
             swop_protect: o.swop_protect,
             kill_protect: o.kill_protect,
             color: o.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")),
+            speed_master: o.speed_master,
         }
     }
 
@@ -431,6 +451,7 @@ impl OptionsEntry {
             swop_protect: self.swop_protect,
             kill_protect: self.kill_protect,
             color: self.color.as_deref().and_then(parse_color),
+            speed_master: self.speed_master.filter(|m| (1..=SPEED_MASTERS as u8).contains(m)),
         }
     }
 }
@@ -639,6 +660,8 @@ pub fn to_json(show: &Show) -> String {
         osc_destinations: show.osc_destinations.clone(),
         sounds: show.sounds.iter().map(|(n, s)| (n.to_string(), s.clone())).collect(),
         sound: show.sound.clone(),
+        speed_masters: if show.speed_masters == [DEFAULT_TEMPO; SPEED_MASTERS] { Vec::new() } else { show.speed_masters.to_vec() },
+        parked: show.parked.iter().map(|(id, values)| (id.to_string(), values.clone())).collect(),
     };
     serde_json::to_string_pretty(&file).expect("un show se sérialise toujours")
 }
@@ -877,6 +900,19 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
         }
     }
     let sound = file.sound;
+    let mut speed_masters = [DEFAULT_TEMPO; SPEED_MASTERS];
+    for (slot, bpm) in speed_masters.iter_mut().zip(file.speed_masters) {
+        *slot = if bpm.is_finite() { bpm.clamp(1.0, 999.0) } else { DEFAULT_TEMPO };
+    }
+    let mut parked = BTreeMap::new();
+    for (id, values) in file.parked {
+        match id.parse::<u32>().ok().map(FixtureId).filter(|id| patch.get(*id).is_some()) {
+            Some(id) => {
+                parked.insert(id, values);
+            }
+            None => warnings.push(format!("Park : fixture {id} absente du patch, libérée")),
+        }
+    }
     let show = Show {
         patch,
         groups,
@@ -892,6 +928,8 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
         osc_destinations,
         sounds,
         sound,
+        speed_masters,
+        parked,
     };
     Ok(Loaded { show, warnings })
 }
@@ -1103,6 +1141,7 @@ mod tests {
                             direction: ChaserDirection::Bounce,
                         },
                         fader: FaderFunction::Crossfade,
+                        speed_master: Some(2),
                         restart: RestartMode::Current,
                         ooo: true,
                         mib: true,
@@ -1192,6 +1231,8 @@ mod tests {
                     },
                 ],
             },
+            speed_masters: [120.0, 96.0, 120.0, 140.0],
+            parked: BTreeMap::from([(FixtureId(2), BTreeMap::from([("Dimmer".to_string(), 32_768)]))]),
         }
     }
 
@@ -1232,6 +1273,8 @@ mod tests {
         assert_eq!(loaded.show.macros, show.macros);
         assert_eq!(loaded.show.macro_executors, show.macro_executors);
         assert_eq!(loaded.show.tempo, 98.0);
+        assert_eq!(loaded.show.speed_masters, show.speed_masters);
+        assert_eq!(loaded.show.parked, show.parked);
         // L'écriture atomique ne laisse rien derrière elle.
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
@@ -1254,8 +1297,9 @@ mod tests {
         let loaded = from_json(&file.to_string(), &library).unwrap();
         assert_eq!(loaded.show.patch.fixtures().len(), 1);
         // 2 fixtures écartées, puis le groupe, le preset, la cue (valeurs et temps propres) et
-        // la place sur scène qui les utilisaient sont nettoyés.
-        assert_eq!(loaded.warnings.len(), 7, "{:?}", loaded.warnings);
+        // la place sur scène et le park qui les utilisaient sont nettoyés.
+        assert_eq!(loaded.warnings.len(), 8, "{:?}", loaded.warnings);
+        assert!(loaded.warnings.iter().any(|w| w == "Park : fixture 2 absente du patch, libérée"));
         assert!(loaded.warnings.iter().any(|w| w == "Scène : fixture 1 absente du patch, place retirée"));
         assert!(loaded.warnings.iter().any(|w| w.ends_with("fixture 1 absente du patch, temps retirés")));
     }

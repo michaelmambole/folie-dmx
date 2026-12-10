@@ -44,12 +44,16 @@ La couleur du nom dit d'où vient la valeur :
 | rouge | le **programmer** : vous l'avez réglée |
 | orange | un **executor** qui joue |
 | violet | un **effet** |
+| cyan | **parqué** : figé par Park (voir « Park » au chapitre des cues) |
 | gris | la valeur **par défaut** de l'appareil |
 
 - **Option-clic / Alt-clic** sur une barre relâche ce paramètre : il revient à ce que jouent les
   executors, ou à sa valeur par défaut.
 - Un clic sur le titre d'une famille (DIMMER, POSITION…) la replie ou la déplie.
 - **Full** : dimmer à 100 % et shutter ouvert.
+- **Retirer** (R) : le programmer lâche la sélection ; **Release** (Maj R) : voir plus bas.
+- **Park** : fige la sélection à ce qu'elle sort ; la touche devient **Unpark** quand
+  toute la sélection est parquée.
 
 ### Donner des valeurs au clavier
 
@@ -92,7 +96,7 @@ par-dessus les executors.
 |---|---|
 | `Clear` | vide la sélection ; une seconde fois, vide le programmer |
 | `ClearAll`, ou la touche **CLEAR** | vide la sélection et le programmer d'un coup |
-| touche **R**, ou **Relâcher** | le programmer lâche la sélection, qui revient aux executors ou à ses valeurs par défaut |
+| touche **R**, ou **Retirer** | le programmer lâche la sélection, qui revient aux executors ou à ses valeurs par défaut |
 
 ### Release : enregistrer un « rien »
 
@@ -213,6 +217,9 @@ d'intensité, un arc-en-ciel. La fenêtre **Effets** (Cmd 7 / Ctrl 7) les rassem
 
 - **Tempo** : le tempo du show, en BPM, sur lequel les effets et les chenillards se
   calent. **Tap** : tapez en rythme pour le régler ; ou `Tempo 128`.
+- **Masters** : quatre masters de vitesse, M1 à M4, chacun avec son BPM et sa touche
+  **Tap** ; ou `Speed 2 At 96`. Un executor peut en suivre un au lieu du tempo du show
+  (ses options, rubrique **Tempo**).
 - **Modèles** : sélectionnez des fixtures puis cliquez un modèle, ou tapez `Effect 4`.
   1 Sinus dimmer, 2 Chenillard, 3 Vague, 4 Cercle, 5 Arc-en-ciel, 6 Pulse,
   7 Scintillement.
