@@ -455,6 +455,13 @@ fn manual_captures() {
     c.park_mouse();
     c.harness.run_steps(2);
     c.save_screen("programmer");
+    // La frise des temps, dépliée, en cascade depuis le centre.
+    c.click("TEMPS");
+    c.click("Depuis le centre");
+    c.park_mouse();
+    c.harness.run_steps(2);
+    c.save_screen("frise-temps");
+    c.click("TEMPS");
     c.harness.key_press(egui::Key::Escape);
     c.save_top_bar("barre-du-haut");
 

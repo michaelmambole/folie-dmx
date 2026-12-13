@@ -59,6 +59,9 @@ pub enum Command {
     SetParked(HashMap<ParamKey, u16>),
     /// Remplace le patch. Les valeurs des fixtures disparues sont oubliées.
     SetPatch(Arc<Patch>),
+    /// Rejoue des valeurs du programmer depuis ce qui est dessous (executors, sinon valeur
+    /// par défaut) : (paramètre, valeur, fondu, délai). Pour essayer des temps.
+    ReplayAttributes(Vec<(ParamKey, u16, f32, f32)>),
     /// Oublie toutes les valeurs saisies : les fixtures reviennent à leurs valeurs par défaut.
     ClearProgrammer,
     /// Clear en Prog Time : chaque paramètre listé revient en fondu (fondu, délai) à ce qui
@@ -398,6 +401,18 @@ impl Engine {
                     self.state.attributes.clear();
                     self.programmer_fades.clear();
                     self.state.channel_overrides.iter_mut().for_each(|o| o.fill(None));
+                }
+                Command::ReplayAttributes(replays) => {
+                    for (key, value, fade, delay) in replays {
+                        let exists = self.state.patch.get(key.fixture).is_some_and(|f| key.parameter < f.mode().parameters.len());
+                        if !exists {
+                            continue;
+                        }
+                        // Le fondu repart de ce qui est sous le programmer.
+                        self.programmer_out.remove(&key);
+                        self.start_programmer_fade(key, fade, delay);
+                        self.state.attributes.insert(key, value);
+                    }
                 }
                 Command::ClearProgrammerTimed(times) => {
                     let keys: Vec<ParamKey> = self.state.attributes.keys().copied().collect();

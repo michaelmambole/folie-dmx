@@ -351,6 +351,81 @@ impl Console {
         }
     }
 
+    /// Paramètres d'une cible dans une famille (toutes avec `None`). Pour le dimmer, l'intensité
+    /// seule : un shutter en fondu passerait par ses plages de strobe.
+    fn family_parameters(&self, target: Target, family: Option<FeatureGroup>) -> Vec<usize> {
+        self.show
+            .patch
+            .parameters_of(target)
+            .into_iter()
+            .filter(|(_, p)| match family {
+                None => true,
+                Some(FeatureGroup::Dimmer) => p.attribute == Attribute::Dimmer,
+                Some(f) => p.attribute.group() == f,
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Temps propres d'une cible dans une famille : ceux de son premier paramètre qui en a.
+    pub fn times_of(&self, target: Target, family: Option<FeatureGroup>) -> ParamTiming {
+        self.family_parameters(target, family)
+            .into_iter()
+            .filter_map(|parameter| self.param_times.get(&ParamKey { fixture: target.fixture, parameter }))
+            .find(|t| !t.is_empty())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Donne leurs temps aux paramètres d'une cible dans une famille ; `None` laisse
+    /// celui qui y est.
+    pub fn set_times_of(&mut self, target: Target, family: Option<FeatureGroup>, fade: Option<f32>, delay: Option<f32>) {
+        let clean = |s: f32| if s.is_finite() { s.clamp(0.0, 3600.0) } else { 0.0 };
+        for parameter in self.family_parameters(target, family) {
+            let timing = self.param_times.entry(ParamKey { fixture: target.fixture, parameter }).or_default();
+            if let Some(fade) = fade {
+                timing.fade = Some(clean(fade));
+            }
+            if let Some(delay) = delay {
+                timing.delay = Some(clean(delay));
+            }
+        }
+    }
+
+    /// Retire les temps propres de la sélection dans une famille.
+    pub fn clear_times(&mut self, family: Option<FeatureGroup>) -> Outcome {
+        for target in self.selection.clone() {
+            for parameter in self.family_parameters(target, family) {
+                self.param_times.remove(&ParamKey { fixture: target.fixture, parameter });
+            }
+        }
+        Outcome::changed("Temps retirés du programmer : la cue prendra son propre fondu")
+    }
+
+    /// Essai : les valeurs du programmer de la sélection (dans une famille) repartent de
+    /// ce qui est dessous, à leurs temps propres, sinon à ceux de Prog Time.
+    pub fn replay_times(&self, family: Option<FeatureGroup>) -> Result<Outcome, CommandError> {
+        if self.blind {
+            return invalid("en blind, le programmer ne sort pas : rien à essayer");
+        }
+        let mut replays = Vec::new();
+        for target in &self.selection {
+            for parameter in self.family_parameters(*target, family) {
+                let key = ParamKey { fixture: target.fixture, parameter };
+                let Some(&value) = self.programmer.get(&key) else { continue };
+                let own = self.param_times.get(&key).copied().unwrap_or_default();
+                let (fade, delay) = (own.fade.unwrap_or(self.prog_time.fade), own.delay.unwrap_or(self.prog_time.delay));
+                replays.push((key, value, fade, delay));
+            }
+        }
+        if replays.is_empty() {
+            return invalid("aucune valeur du programmer à rejouer pour cette sélection");
+        }
+        let count = replays.len();
+        self.engine.send(EngineCommand::ReplayAttributes(replays));
+        Ok(Outcome::info(format!("Essai des temps : {} rejouée{}", plural(count, "valeur"), if count > 1 { "s" } else { "" })))
+    }
+
     /// Temps joué en direct pour un paramètre : rien hors Prog Time.
     fn live_time(&self, key: ParamKey) -> Option<(f32, f32)> {
         if !self.prog_time.on {

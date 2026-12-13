@@ -22,6 +22,7 @@ mod screens;
 mod storage;
 mod stage_ui;
 mod theme;
+mod timing_ui;
 mod tracking_ui;
 mod workspace;
 

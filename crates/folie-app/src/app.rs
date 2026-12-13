@@ -1480,6 +1480,44 @@ mod tests {
         assert!(!harness.state().console.prog_time().on, "éteint, même sans sélection");
     }
 
+    /// La frise des temps : les formes étalent les délais, Essayer rejoue la sélection.
+    #[test]
+    fn timing_frise_spreads_and_replays() {
+        let mut harness = patch_harness();
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 3);
+        harness.get_by_label("Aucune").click();
+        harness.run_steps(2);
+        command(&mut harness, "Fixture 1 Thru 3 At 100");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Depuis le centre").is_none(), "la frise est repliée au départ");
+        harness.get_by_label("TEMPS").click();
+        harness.run_steps(2);
+        let delays = |h: &Harness<'_, FolieApp>| {
+            let console = &h.state().console;
+            [1, 2, 3].map(|f| console.times_of(folie_fixture::Target::whole(FixtureId(f)), Some(folie_fixture::FeatureGroup::Dimmer)).delay)
+        };
+        harness.get_by_label("Depuis le centre").click();
+        harness.run_steps(2);
+        assert_eq!(delays(&harness), [Some(1.0), Some(0.0), Some(1.0)]);
+        harness.get_by_label("Linéaire").click();
+        harness.run_steps(2);
+        assert_eq!(delays(&harness), [Some(0.0), Some(0.5), Some(1.0)]);
+        harness.get_by_label("fondu 1 s · délai 0–1 s");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("frise-temps.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label("Essayer").click();
+        settle(&mut harness);
+        let (first, last) = (output(&harness, 2), output(&harness, 30));
+        assert!(first > 0 && first < 255, "la première repart en fondu : {first}");
+        assert_eq!(last, 0, "la dernière attend son délai");
+        std::thread::sleep(std::time::Duration::from_millis(3200));
+        settle(&mut harness);
+        assert_eq!((output(&harness, 2), output(&harness, 30)), (255, 255), "revenues à leur valeur");
+    }
+
     #[test]
     fn readdress_from_the_patch_table() {
         let mut harness = patch_harness();

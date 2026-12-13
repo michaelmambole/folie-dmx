@@ -113,7 +113,25 @@ Ils s'écrivent après la valeur, et s'étalent sur la sélection comme l'évent
 | `Fixture 1 Thru 6 Delay 0 Thru 1` | sans valeur : pour tous les paramètres de la sélection, et les valeurs données ensuite |
 | `Delay 0 Thru 1 Thru 0` | aller-retour : le milieu attend le plus |
 
-Les temps s'affichent à droite de la barre (« délai 0–1 s »). Au **Store**, ils entrent dans
+Les temps s'affichent à droite de la barre (« délai 0–1 s »).
+
+**À la souris**, la section **TEMPS** en haut du Programmer (repliée au départ : un clic
+sur son titre) montre une **frise**, comme des pistes : une ligne par fixture, dans
+l'ordre de sélection. Le pointillé est le délai, la rampe le fondu, la barre pleine la
+valeur atteinte.
+
+![La frise des temps : quatre lyres qui s'allument depuis le centre.](captures/frise-temps.png){width=100%}
+
+- **Pour** : la famille visée (Dimmer, Position, Couleur…) ou tous les paramètres. Pour le
+  Dimmer, l'intensité seule : un shutter en fondu passerait par ses strobes.
+- **Linéaire**, **Inversé**, **Depuis le centre**, **Hasard** : l'ordre des départs.
+  Hasard refait un tirage à chaque clic.
+- **Étalement** : l'écart entre la première fixture qui part et la dernière ; **Fondu** :
+  celui de toutes les pistes.
+- Chaque **départ** et chaque **fin de rampe** se glisse à la souris, piste par piste.
+- **Essayer** rejoue la sélection depuis ce qui est sous le programmer, à ces temps, même
+  Prog Time éteint : on voit la cascade avant de l'enregistrer.
+- **Effacer les temps** les retire : la cue prendra son propre fondu. Au **Store**, ils entrent dans
 la cue comme temps propres de chaque paramètre : ils se retrouvent et se retouchent dans la
 fenêtre Tracking. `At Cue 5` les recharge, `Update` réécrit ceux qui ont changé, `Clear`
 les efface.

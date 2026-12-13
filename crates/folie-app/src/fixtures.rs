@@ -60,6 +60,8 @@ pub struct FixturesView {
     pub(crate) library_update: Option<Receiver<Result<archive::Report, String>>>,
     /// La bibliothèque a changé sur le disque : à relire.
     reload_library: bool,
+    /// Frise des temps du Programmer.
+    timing: crate::timing_ui::TimingView,
 }
 
 impl FixturesView {
@@ -86,6 +88,7 @@ impl FixturesView {
             edit_request: None,
             library_update: None,
             reload_library: false,
+            timing: Default::default(),
         }
     }
 
@@ -677,7 +680,14 @@ let ofl = library.ofl();
         }
 
         let bar_width = (ui.available_width() - NAME_WIDTH - MENU_WIDTH - 60.0).clamp(140.0, 420.0);
+        let families = groups.clone();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            theme::card(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                if let Some(result) = self.timing.show(ui, console, &families) {
+                    action = Some(result);
+                }
+            });
             for group in groups {
                 theme::card(ui, |ui| {
                     ui.set_min_width(ui.available_width());
