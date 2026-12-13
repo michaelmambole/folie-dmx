@@ -386,7 +386,7 @@ fn steps_row(ui: &mut egui::Ui, effect: &mut Effect, presets: &[(FeatureGroup, u
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         let label = ui.label(RichText::new("Pas").color(theme::MUTED));
-        let help = "Comme les phasers de grandMA3 : l'effet passe d'un pas à l'autre sur un cycle, chaque fixture décalée selon l'éventail";
+        let help = "L'effet passe d'un pas à l'autre sur un cycle, chaque fixture décalée selon l'éventail";
         label.on_hover_text(help);
         let count = effect.steps.len();
         for (step_index, step) in effect.steps.iter().enumerate() {

@@ -6,9 +6,8 @@ Folie-DMX est une console lumière logicielle, libre et gratuite (licence GPL-3.
 tourne sur Mac, sur Windows et sous Linux (dont le Raspberry Pi), et pilote des projecteurs par le protocole **DMX** : une
 interface USB, ou le réseau (Art-Net, sACN).
 
-Son fonctionnement et sa ligne de commande s'inspirent de la grandMA2, la console de
-référence des théâtres et des tournées. Ce qu'on apprend sur Folie sert donc aussi sur une
-vraie console.
+Son fonctionnement et sa ligne de commande reprennent les usages des grandes consoles de
+théâtre et de tournée : ce qu'on apprend sur Folie sert aussi ailleurs.
 
 > **Version de test.** Folie-DMX est encore en pré-version. Ne l'utilisez pas seule en
 > spectacle : gardez toujours une solution de secours.
@@ -153,7 +152,7 @@ De haut en bas :
   droite l'état des sorties.
 - **Le Programmer** : les fixtures sélectionnées et leurs réglages, par famille (Dimmer,
   Position, Couleur, Faisceau, Focus, Contrôle).
-- **La ligne de commande** `Folie>` : on y tape des commandes comme sur une grandMA2. Le
+- **La ligne de commande** `Folie>` : on y tape des commandes. Le
   bouton `?` à côté ouvre l'aide des commandes. La réponse de Folie s'affiche à droite,
   en vert si tout va bien, en rouge sinon.
 - **La barre d'état** : le nombre de fixtures patchées, la cadence de sortie (environ

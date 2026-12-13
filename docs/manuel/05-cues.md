@@ -7,7 +7,7 @@ moment du Store, avec un temps de fondu. Les cues forment une **séquence**, qu'
 dans l'ordre. Une séquence se joue sur un **executor** : un fader et des touches, comme
 une tranche de console.
 
-Folie fonctionne en **tracking**, comme la grandMA2 : une cue ne mémorise que ce qui
+Folie fonctionne en **tracking** : une cue ne mémorise que ce qui
 **change**. Une valeur reste telle quelle dans les cues suivantes jusqu'à ce qu'une autre
 cue la modifie. Si la cue 3 allume les contres et que les cues 4 et 5 n'en parlent pas,
 les contres restent allumés jusqu'à ce qu'une cue les éteigne. On retouche ainsi une
@@ -225,8 +225,7 @@ retire de la cue les valeurs identiques à celles qu'elle suivrait.
 
 ## Retoucher une cue : At Cue et Update
 
-Comme sur la grandMA2 : on charge la cue dans le programmer, on la modifie, puis `Update`
-la réécrit.
+On charge la cue dans le programmer, on la modifie, puis `Update` la réécrit.
 
 | Commande | Effet |
 |---|---|

@@ -24,6 +24,7 @@
 //! Fixture 1 Thru 6 At 100 Delay 0 Thru 1   At 50 Fade 3   ProgTime   ProgTime 2   ProgTime Off
 //! Fan 3   Fan Off   Wings 2   Wings Off
 //! Step   Step Preset 4.1   Step Delete 2   Step Transition 50   Step Off
+//! Store Preset 1.5 Fan "Vague"
 //! ```
 //!
 //! Les mots-clés sont insensibles à la casse et s'abrègent tant qu'il n'y a
@@ -510,6 +511,8 @@ pub enum Command {
     Wings(u8),
     /// Les pas du dernier effet lancé dans le programmer.
     Step(StepCommand),
+    /// `Store Preset 1.5 Fan` : preset en éventail, celui des valeurs de la sélection.
+    StoreFan { family: FeatureGroup, number: u32, name: Option<String> },
 }
 
 /// `Step …` : agit sur les pas du dernier effet du programmer.
@@ -773,9 +776,11 @@ impl Parser {
                 self.position += 1;
                 let object = self.object()?;
                 // Nom et temps de fondu facultatifs, dans n'importe quel ordre.
-                let (mut name, mut fade) = (None, None);
+                let (mut name, mut fade, mut fan) = (None, None, false);
                 loop {
-                    if self.eat(Keyword::Fade) {
+                    if self.eat(Keyword::Fan) {
+                        fan = true;
+                    } else if self.eat(Keyword::Fade) {
                         fade = Some(self.seconds()?);
                     } else if let Some(text) = self.text() {
                         name = Some(text);
@@ -786,7 +791,11 @@ impl Parser {
                 if fade.is_some() && !matches!(object, Object::Cue(_)) {
                     return Err(SyntaxError("Fade ne s'applique qu'aux cues".into()));
                 }
-                Command::Store { object, name, fade }
+                match (fan, object) {
+                    (true, Object::Preset(family, number)) => Command::StoreFan { family, number, name },
+                    (true, _) => return Err(SyntaxError("Fan ne s'enregistre que dans un preset".into())),
+                    (false, object) => Command::Store { object, name, fade },
+                }
             }
             Some(Token::Keyword(Keyword::Off)) if self.tokens.get(self.position + 1) == Some(&Token::Keyword(Keyword::All)) => {
                 self.position += 2;
@@ -1343,6 +1352,11 @@ mod tests {
         assert_eq!(parse("prog 2 delay 1"), Ok(Command::ProgTime { on: Some(true), fade: Some(2.0), delay: Some(1.0) }));
         assert_eq!(parse("Fan 3"), Ok(Command::Fan(3)));
         assert_eq!(parse("Step"), Ok(Command::Step(StepCommand::Programmer)));
+        assert_eq!(
+            parse(r#"Store Preset 1.5 Fan "Vague""#),
+            Ok(Command::StoreFan { family: FeatureGroup::Dimmer, number: 5, name: Some("Vague".into()) })
+        );
+        assert!(parse("Store Cue 3 Fan").is_err());
         assert_eq!(parse("Step Preset 4.1"), Ok(Command::Step(StepCommand::Preset(FeatureGroup::Color, 1))));
         assert_eq!(parse("ste del 2"), Ok(Command::Step(StepCommand::Delete(2))));
         assert_eq!(parse("Step Transition 50"), Ok(Command::Step(StepCommand::Transition(50.0))));

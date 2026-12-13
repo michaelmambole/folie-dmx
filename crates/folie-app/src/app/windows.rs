@@ -838,7 +838,7 @@ fn artnet_routes(ui: &mut egui::Ui, artnet: &mut ArtNetSettings, universes: &BTr
             let label = ui.label(egui::RichText::new("Art-Net").color(theme::MUTED));
             ui.add(egui::DragValue::new(&mut route.port_address).range(0..=folie_dmx::artnet::MAX_UNIVERSE))
                 .labelled_by(label.id)
-                .on_hover_text("Adresse de port Art-Net (0 à 32767). Une grandMA2 lit l'Art-Net 0 sur son univers 1.");
+                .on_hover_text("Adresse de port Art-Net (0 à 32767). La plupart des consoles lisent l'Art-Net 0 sur leur univers 1.");
             let (net, subnet, u) = folie_dmx::artnet::split_universe(route.port_address);
             ui.label(egui::RichText::new(format!("{net}:{subnet}:{u}")).monospace().size(11.5).color(theme::MUTED))
                 .on_hover_text("net : sous-réseau : univers");

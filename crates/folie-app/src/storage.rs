@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn artnet_routes_and_old_settings() {
         let settings = ArtNetSettings::default();
-        assert_eq!(settings.route(0).port_address, 0, "univers 1 : 0:0:0, comme la grandMA2");
+        assert_eq!(settings.route(0).port_address, 0, "univers 1 : 0:0:0");
         assert_eq!(settings.route(1).port_address, 1);
         assert!(settings.route(5).enabled);
 

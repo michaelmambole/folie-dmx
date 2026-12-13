@@ -122,13 +122,13 @@ Chaque univers du patch a sa ligne :
 - **vers** : une destination propre à cet univers ; vide, il suit la destination commune ;
 - **invité** : le mode invité, ci-dessous.
 
-Par défaut, l'univers N de Folie part sur l'adresse Art-Net N-1 : une grandMA2 lit
-l'Art-Net 0 sur son univers 1. Deux univers envoyés sur la même adresse sont signalés en
+Par défaut, l'univers N de Folie part sur l'adresse Art-Net N-1 : la plupart des
+consoles lisent l'Art-Net 0 sur leur univers 1. Deux univers envoyés sur la même adresse sont signalés en
 rouge.
 
 On patche jusqu'à 64 univers ; chacun suit les mêmes règles.
 
-### Mode invité : jouer à côté d'une grandMA2
+### Mode invité : jouer à côté d'une autre console
 
 Le mode invité permet à Folie de jouer à côté d'une autre console, par exemple pour
 ajouter quelques effets à l'installation d'un théâtre, quand la console de la salle
@@ -139,8 +139,8 @@ executors allumés, canaux forcés. Tous les autres partent à 0, et la console 
 garde la main dessus. La case **Voir ce qui part en Art-Net**, au-dessus de la grille,
 montre ce qui part vraiment.
 
-Côté grandMA2, il faut que la console reçoive l'Art-Net de Folie sur l'univers voulu et
-le fusionne (réglages *Network Protocols* de la console). La fusion n'a encore été
+Côté console de la salle, il faut qu'elle reçoive l'Art-Net de Folie sur l'univers voulu
+et le fusionne (dans ses réglages réseau). La fusion n'a encore été
 essayée qu'en test : faites un essai avant le spectacle.
 
 ### Réponse aux ArtPoll

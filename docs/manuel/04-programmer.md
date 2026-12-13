@@ -70,13 +70,13 @@ La couleur du nom dit d'où vient la valeur :
 | `Attribute "Pan" At 0 Thru 100 Thru 0` | éventail aller-retour |
 | `Preset 4.1` | applique un preset |
 
-**L'éventail** (l'*Align* de la grandMA2) étale les valeurs d'un bout à l'autre de la
+**L'éventail** étale les valeurs d'un bout à l'autre de la
 sélection, dans l'ordre où on l'a faite : un dégradé de dimmer, des lyres qui s'ouvrent en
 éventail. Avec trois valeurs, il fait un aller-retour : `At 0 Thru 100 Thru 0` met le
 milieu de la sélection à 100 % et les bords à 0 %. Pour l'inverser, sélectionnez dans
 l'autre sens : `Fixture 6 Thru 1`.
 
-**Fan et Wings** (comme sur grandMA2) changent la forme de tous les éventails, valeurs et
+**Fan et Wings** changent la forme de tous les éventails, valeurs et
 temps :
 
 | Commande | Effet |
@@ -234,7 +234,7 @@ quand il en contient une partie.
 ## Presets
 
 Un **preset** garde une valeur pour la réutiliser : une couleur, une position, un réglage
-de faisceau. Les presets sont rangés par **famille**, numérotées comme sur la grandMA2 :
+de faisceau. Les presets sont rangés par **famille**, numérotées ainsi :
 
 | Famille | Numéro |
 |---|---|
@@ -255,8 +255,16 @@ Le preset 4.2 est donc la case 2 des couleurs.
   le preset.
 - **Appliquer** : sélectionnez des fixtures, puis un clic sur la case, ou `Preset 4.1`.
 
-Un preset ne sert pas qu'aux fixtures avec lesquelles on l'a enregistré. Comme sur la
-grandMA2, il vaut pour :
+**Presets en éventail.** Un preset peut aussi retenir un éventail plutôt que des
+valeurs : réglez un dégradé (`Fixture 1 Thru 8 At 0 Thru 100 Thru 0`), puis
+`Store Preset 1.5 Fan "Pic"`, ou **Store**, la case **En éventail**, et une case libre.
+Folie garde, pour chaque attribut, les valeurs de la sélection dans son ordre, réduites à
+5 points au plus. Appliqué, le preset étale ces points sur la sélection du moment, quel
+que soit son nombre de fixtures, en suivant Fan et Wings : la même vague tient sur 3
+comme sur 24 projecteurs. Les valeurs entrent dans le programmer sans lien avec le
+preset. Dans la fenêtre Presets, une petite courbe signale ces cases.
+
+Un preset ne sert pas qu'aux fixtures avec lesquelles on l'a enregistré. Il vaut pour :
 
 1. **les fixtures enregistrées** : leurs propres valeurs (preset *sélectif*) ;
 2. **les autres fixtures du même type** : les valeurs d'un appareil identique du preset
@@ -306,7 +314,7 @@ d'intensité, un arc-en-ciel. La fenêtre **Effets** (Cmd 7 / Ctrl 7) les rassem
 - **Au pool** range l'effet réglé dans **Mes effets**, pour le relancer d'un clic.
   **Arrêter** l'arrête.
 
-**Effets à pas.** Comme les phasers de grandMA3, un effet peut aussi passer d'un état à
+**Effets à pas.** Un effet peut aussi passer d'un état à
 un autre : la rangée **Pas** de chaque effet en cours les aligne, et l'effet les joue
 l'un après l'autre sur un cycle, chaque fixture décalée selon l'éventail.
 

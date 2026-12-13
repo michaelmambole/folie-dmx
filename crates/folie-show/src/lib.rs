@@ -18,7 +18,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use folie_fixture::{FeatureGroup, FixtureId, FixtureType, Library, Orientation, Patch, PatchedFixture, Target, gobo, ofl};
+use folie_fixture::{Attribute, FeatureGroup, FixtureId, FixtureType, Library, Orientation, Patch, PatchedFixture, Target, gobo, ofl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -149,9 +149,43 @@ pub struct Group {
 pub struct Preset {
     pub name: String,
     pub values: BTreeMap<FixtureId, BTreeMap<String, u16>>,
+    /// Preset en éventail : par attribut (clé d'`Attribute`), 2 à 5 points en pourcentage,
+    /// étalés sur la sélection au moment de l'appliquer. Vide : preset ordinaire.
+    pub fan: BTreeMap<String, Vec<f32>>,
+}
+
+/// Points au plus d'un preset en éventail.
+pub const FAN_POINTS: usize = 5;
+
+/// Valeur d'une suite de points à la place `t` (0 à 1), en ligne droite de l'un à l'autre.
+pub fn fan_at(points: &[f32], t: f32) -> Option<f32> {
+    match points {
+        [] => None,
+        [only] => Some(*only),
+        _ => {
+            let x = t.clamp(0.0, 1.0) * (points.len() - 1) as f32;
+            let index = (x.floor() as usize).min(points.len() - 2);
+            let within = x - index as f32;
+            Some(points[index] + (points[index + 1] - points[index]) * within)
+        }
+    }
+}
+
+/// Réduit des valeurs prises dans l'ordre de sélection à `FAN_POINTS` points au plus,
+/// régulièrement espacés et toujours avec la première et la dernière.
+pub fn fan_points(values: &[f32]) -> Vec<f32> {
+    if values.len() <= FAN_POINTS {
+        return values.to_vec();
+    }
+    let last = (values.len() - 1) as f32;
+    (0..FAN_POINTS).map(|i| values[(last * i as f32 / (FAN_POINTS - 1) as f32).round() as usize]).collect()
 }
 
 impl Preset {
+    pub fn is_fan(&self) -> bool {
+        !self.fan.is_empty()
+    }
+
     /// Valeur du preset pour un paramètre d'une fixture, à la manière de grandMA2 :
     /// - **sélectif** : la fixture a ses propres valeurs dans le preset ;
     /// - **global** : sinon, celles d'un appareil du même type enregistré dans le preset ;
@@ -503,6 +537,9 @@ struct PresetEntry {
     name: String,
     /// Numéro de fixture (en texte, clé JSON) -> paramètre -> valeur 16 bits.
     values: BTreeMap<String, BTreeMap<String, u16>>,
+    /// Preset en éventail : attribut -> points en pourcentage.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    fan: BTreeMap<String, Vec<f32>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -577,6 +614,7 @@ pub fn to_json(show: &Show) -> String {
             number: *number,
             name: p.name.clone(),
             values: p.values.iter().map(|(id, v)| (id.to_string(), v.clone())).collect(),
+            fan: p.fan.clone(),
         })
         .collect();
     let sequences = show
@@ -744,7 +782,13 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
                 )),
             }
         }
-        presets.insert((family, entry.number), Preset { name: entry.name, values });
+        let fan: BTreeMap<String, Vec<f32>> = entry
+            .fan
+            .into_iter()
+            .filter(|(attribute, points)| Attribute::from_key(attribute).is_some() && !points.is_empty())
+            .map(|(attribute, points)| (attribute, fan_points(&points).into_iter().map(|p| p.clamp(0.0, 100.0)).collect()))
+            .collect();
+        presets.insert((family, entry.number), Preset { name: entry.name, values, fan });
     }
 
     let mut sequences = BTreeMap::new();
@@ -1084,7 +1128,7 @@ mod tests {
             Group { name: "Cour".into(), targets: vec!["2".parse().unwrap(), "10.4".parse().unwrap()] },
         )]);
         let values = BTreeMap::from([(FixtureId(1), BTreeMap::from([("Red".to_string(), 65_535)]))]);
-        let presets = BTreeMap::from([((FeatureGroup::Color, 1), Preset { name: "Rouge".into(), values })]);
+        let presets = BTreeMap::from([((FeatureGroup::Color, 1), Preset { name: "Rouge".into(), values, fan: BTreeMap::new() })]);
         let mut cue = Cue::new("Entrée".into());
         cue.fade = 4.5;
         cue.values.insert(

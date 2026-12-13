@@ -24,7 +24,7 @@ pub use folie_show::spreading;
 pub mod timecode;
 pub mod tracking;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use folie_engine::{Command as EngineCommand, EngineHandle};
@@ -817,6 +817,7 @@ impl Console {
             }
             Command::Wings(wings) => Ok(self.set_spreading(self.spreading.shape, wings)),
             Command::Step(step) => self.step_command(step),
+            Command::StoreFan { family, number, name } => self.store_fan_preset(family, number, name),
             Command::ProgTime { on, fade, delay } => {
                 let current = self.prog_time;
                 Ok(self.set_prog_time(ProgTime {
@@ -1210,12 +1211,113 @@ impl Console {
         Ok(Outcome::changed(message))
     }
 
+    /// Preset en éventail : pour chaque attribut de la famille, les valeurs du programmer sur la
+    /// sélection, dans son ordre, réduites à 5 points au plus. Appliqué, il étale ces points
+    /// sur n'importe quelle sélection.
+    pub fn store_fan_preset(
+        &mut self,
+        family: FeatureGroup,
+        number: u32,
+        name: Option<String>,
+    ) -> Result<Outcome, CommandError> {
+        if self.selection.len() < 2 {
+            return invalid("un preset en éventail retient les valeurs de plusieurs fixtures : sélectionnez-en au moins deux, dans l'ordre");
+        }
+        let mut series: BTreeMap<String, Vec<f32>> = BTreeMap::new();
+        for target in &self.selection {
+            let mut seen = BTreeSet::new();
+            for (index, parameter) in self.show.patch.parameters_of(*target) {
+                let attribute = parameter.attribute.key();
+                if parameter.attribute.group() != family || seen.contains(&attribute) {
+                    continue;
+                }
+                let key = ParamKey { fixture: target.fixture, parameter: index };
+                if let Some(value) = self.programmer.get(&key) {
+                    series.entry(attribute.clone()).or_default().push(*value as f32 / u16::MAX as f32 * 100.0);
+                    seen.insert(attribute);
+                }
+            }
+        }
+        series.retain(|_, values| values.len() >= 2);
+        if series.is_empty() {
+            return invalid(format!(
+                "aucune valeur « {} » du programmer sur au moins deux fixtures de la sélection",
+                family.label()
+            ));
+        }
+        let fan: BTreeMap<String, Vec<f32>> =
+            series.iter().map(|(a, values)| (a.clone(), folie_show::fan_points(values))).collect();
+        let key = (family, number);
+        let used = self.show.sequences.values().flat_map(|s| s.cues.values()).any(|cue| {
+            cue.values.values().flat_map(|v| v.values()).any(|v| *v == folie_show::CueValue::Preset(family, number))
+        });
+        if used {
+            return invalid(format!(
+                "le preset {}.{number} est utilisé par des cues : enregistrez l'éventail ailleurs",
+                family.preset_number()
+            ));
+        }
+        let replaced = self.show.presets.get(&key);
+        let name = name
+            .or_else(|| replaced.map(|p| p.name.clone()))
+            .unwrap_or_else(|| format!("{} {number}", family.label()));
+        let verb = if replaced.is_some() { "remplacé" } else { "enregistré" };
+        let points = fan.values().map(Vec::len).max().unwrap_or(0);
+        let message =
+            format!("Preset {}.{number} « {name} » {verb} en éventail ({points} points)", family.preset_number());
+        self.show.presets.insert(key, Preset { name, values: BTreeMap::new(), fan });
+        self.sync_playback();
+        Ok(Outcome::changed(message))
+    }
+
+    /// Preset en éventail : étale ses points sur la sélection, selon Fan et Wings ; les valeurs
+    /// entrent dans le programmer sans lien avec le preset.
+    fn apply_fan_preset(&mut self, family: FeatureGroup, number: u32) -> Result<Outcome, CommandError> {
+        let preset = self.show.presets[&(family, number)].clone();
+        if self.selection.is_empty() {
+            return invalid("un preset en éventail s'étale sur la sélection : sélectionnez d'abord des fixtures");
+        }
+        let count = self.selection.len();
+        let mut applied = 0;
+        for (position, target) in self.selection.clone().into_iter().enumerate() {
+            let t = self.spreading.part(position, count);
+            let mut any = false;
+            for (index, parameter) in self.show.patch.parameters_of(target) {
+                let Some(percent) = preset.fan.get(&parameter.attribute.key()).and_then(|p| folie_show::fan_at(p, t))
+                else {
+                    continue;
+                };
+                let key = ParamKey { fixture: target.fixture, parameter: index };
+                let value = (percent / 100.0 * u16::MAX as f32).round() as u16;
+                self.send_attribute(key, value);
+                self.programmer.insert(key, value);
+                self.origins.remove(&key);
+                any = true;
+            }
+            applied += usize::from(any);
+        }
+        if applied == 0 {
+            return invalid("aucune cible de la sélection n'a les attributs de cet éventail");
+        }
+        self.selection_used = true;
+        let shape = if self.spreading.is_default() { String::new() } else { format!(" ({})", self.spreading.describe()) };
+        Ok(Outcome::info(format!(
+            "Preset {}.{number} « {} » étalé en éventail sur {}{shape}",
+            family.preset_number(),
+            preset.name,
+            plural(applied, "cible")
+        )))
+    }
+
     /// Applique un preset à la sélection. Sans sélection, sélectionne d'abord
     /// les fixtures qu'il contient.
     pub fn apply_preset(&mut self, family: FeatureGroup, number: u32) -> Result<Outcome, CommandError> {
         let Some(preset) = self.show.presets.get(&(family, number)) else {
             return invalid(format!("le preset {}.{number} n'existe pas", family.preset_number()));
         };
+        if preset.is_fan() {
+            return self.apply_fan_preset(family, number);
+        }
         if self.selection.is_empty() {
             self.selection = preset.values.keys().map(|id| Target::whole(*id)).collect();
         }
@@ -1679,6 +1781,7 @@ mod tests {
                 FixtureId(fixture),
                 values.iter().map(|(n, v)| (n.to_string(), *v)).collect(),
             )]),
+            fan: Default::default(),
         };
         // MH 6 (blanc par défaut) : rouge seul, puis rouge + vert = jaune ; la roue (couleur 12, vert) prime.
         let red = [("Red", 65_535), ("Green", 0), ("Blue", 0), ("White", 0)];
@@ -1709,6 +1812,7 @@ mod tests {
         let preset = |value: u16| folie_show::Preset {
             name: String::new(),
             values: std::collections::BTreeMap::from([(FixtureId(5), [(wheel.name.clone(), value)].into())]),
+            fan: Default::default(),
         };
         let image = preset_gobo(&preset(with_image.select_value()), &patch).expect("image du gobo");
         assert_eq!(image, spot.gobos[with_image.resource.as_ref().unwrap()]);
@@ -2115,6 +2219,37 @@ mod tests {
         let played = crate::effects::instance(&c.programmer_effects()[0], 1, &c.show.patch, &c.show.presets);
         let first = played.lines.last().unwrap().steps[0][0].unwrap_or(0);
         assert!(first > thirty + 1000, "le pas suit le preset modifié ({first})");
+    }
+
+    /// Preset en éventail : celui de la sélection, réétalé sur une autre sélection.
+    #[test]
+    fn fan_presets_spread_over_any_selection() {
+        let mut c = console();
+        let dimmers = |c: &Console| [1u16, 2, 3, 4].map(|f| dmx(c, 2 + 14 * (f - 1)));
+        assert!(c.execute("Fixture 1 At 50").is_ok());
+        assert!(c.execute("Store Preset 1.5 Fan").is_err(), "une seule fixture");
+        run(&mut c, "Fixture 1 Thru 3 At 0 Thru 100 Thru 0");
+        let message = run(&mut c, r#"Store Preset 1.5 Fan "Pic""#).message;
+        assert_eq!(message, "Preset 1.5 « Pic » enregistré en éventail (3 points)");
+        let preset = &c.show.presets[&(FeatureGroup::Dimmer, 5)];
+        assert_eq!(preset.fan[&Attribute::Dimmer.key()], [0.0, 100.0, 0.0]);
+        // Sur quatre fixtures : les points sont réétalés.
+        run(&mut c, "ClearAll");
+        run(&mut c, "Fixture 1 Thru 4");
+        let message = run(&mut c, "Preset 1.5").message;
+        assert_eq!(message, "Preset 1.5 « Pic » étalé en éventail sur 4 cibles");
+        assert_eq!(dimmers(&c), [0, 170, 170, 0]);
+        assert!(c.origins.is_empty(), "des valeurs fixes, sans lien avec le preset");
+        // Wings 2 : le pic dans chaque aile.
+        run(&mut c, "Wings 2");
+        run(&mut c, "Preset 1.5");
+        assert_eq!(dimmers(&c), [0, 0, 0, 0], "deux ailes de deux : les bords de chaque aile");
+        run(&mut c, "Wings Off");
+        // Enregistré dans le show.
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../library"));
+        let library = Library::load_dir(root).0;
+        let loaded = folie_show::from_json(&folie_show::to_json(&c.show), &library).unwrap();
+        assert_eq!(loaded.show.presets[&(FeatureGroup::Dimmer, 5)].fan, c.show.presets[&(FeatureGroup::Dimmer, 5)].fan);
     }
 
     /// `Step` remplit le dernier effet du programmer, pas après pas.

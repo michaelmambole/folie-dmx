@@ -1,6 +1,6 @@
 # Commandes de Folie-DMX
 
-Folie reprend un sous-ensemble de la syntaxe de la grandMA2. Une commande se tape :
+Une commande se tape :
 
 - dans la ligne de commande `Folie>` en bas de l'écran, puis Entrée ;
 - dans l'onglet Commande de la télécommande web ;
@@ -91,7 +91,7 @@ Effets modèles : 1 Sinus dimmer, 2 Chenillard, 3 Vague, 4 Cercle, 5 Arc-en-ciel
 
 ### Effets à pas
 
-Comme les phasers de grandMA3, un effet peut passer d'un pas à l'autre sur un cycle.
+Un effet peut passer d'un pas à l'autre sur un cycle.
 Les commandes `Step` agissent sur le dernier effet lancé dans le programmer :
 
 | Commande | Effet |
@@ -180,6 +180,7 @@ le highlight est allumé.
 |---|---|
 | `Store Group 3 "Cour"` | la sélection devient le groupe 3 (remplacé s'il existe) |
 | `Store Preset 4.1 "Rouge"` | les valeurs de couleur du programmer deviennent le preset 4.1 |
+| `Store Preset 1.5 Fan "Pic"` | preset en éventail : retient l'éventail des valeurs de la sélection (2 à 5 points), pour l'étaler ensuite sur n'importe quelle sélection |
 | `Store Cue 3` | le programmer devient la cue 3 de l'executor sélectionné |
 | `Store Cue` | à la suite de la dernière cue |
 | `Store Cue 3 Fade 4 "Entrée"` | avec un fondu de 4 s et un nom |
@@ -225,7 +226,7 @@ l'historique.
 Une cue ne mémorise que ce qui change. Copy et Move font en sorte que :
 
 - la cue arrivée ait, à sa nouvelle place, exactement l'aspect de la cue d'origine ;
-- les cues qui suivent gardent leur aspect (comme « Cue Only » sur la grandMA2). La
+- les cues qui suivent gardent leur aspect. La
   première cue après chaque changement reçoit en dur les valeurs qu'elle voyait avant ;
   la ligne de commande dit combien.
 
@@ -239,8 +240,7 @@ fenêtre Cues, « Copier vers » ou « Déplacer vers ». `Oops` annule.
 
 ## Retoucher une cue
 
-Comme sur la grandMA2 : on charge la cue dans le programmer, on la modifie, puis `Update`
-la réécrit. En blind, on prépare ainsi la cue suivante sans que la scène bouge.
+On charge la cue dans le programmer, on la modifie, puis `Update` la réécrit. En blind, on prépare ainsi la cue suivante sans que la scène bouge.
 
 | Commande | Effet |
 |---|---|
@@ -489,7 +489,7 @@ une nouvelle copie). Les sons y gardent leur chemin complet.
 Ces copies s'ajoutent à la sauvegarde automatique toutes les 30 s, qui ne sert qu'à
 récupérer des modifications non enregistrées après un arrêt brutal.
 
-## Ce qui manque par rapport à la grandMA2
+## Ce qui manque encore
 
-Pas encore d'Assign, ni de MAtricks (un projecteur sur deux, blocs, miroir). Les cues se rangent sur la séquence de
+Pas encore d'Assign, ni de sélection par motifs (un projecteur sur deux, blocs). Les cues se rangent sur la séquence de
 l'executor sélectionné, sans `Sequence 3` en ligne de commande.

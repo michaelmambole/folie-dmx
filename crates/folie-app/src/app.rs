@@ -3133,6 +3133,28 @@ mod tests {
             let path = std::path::Path::new(&dir).join("pools.png");
             harness.render().expect("rendu").save(&path).expect("écriture de l'image");
         }
+
+        // Preset en éventail : Store armé, « En éventail », puis une case libre.
+        command(&mut harness, "Fixture 1 Thru 2 At 0 Thru 100");
+        harness.get_all_by_label("Store").last().unwrap().click();
+        harness.run_steps(2);
+        harness.get_by_label("En éventail").click();
+        harness.run_steps(1);
+        harness.get_all(By::new().role(Role::Button).label("2")).last().unwrap().click();
+        settle(&mut harness);
+        let preset = &harness.state().console.show.presets[&(FeatureGroup::Dimmer, 2)];
+        assert_eq!(preset.fan.values().next().map(Vec::as_slice), Some([0.0, 100.0].as_slice()));
+        assert!(harness.query_by_label("En éventail").is_none(), "Store désarmé, la case disparaît");
+        // Réétalé sur la sélection faite dans l'autre sens.
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Fixture 2 Thru 1");
+        harness.get_by_label("2\nDimmer 2 (éventail)").click();
+        settle(&mut harness);
+        assert_eq!((output(&harness, 2), output(&harness, 16)), (255, 0));
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("pools-fan.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
     }
 
     #[test]

@@ -27,6 +27,8 @@ const ARMED: Color32 = theme::DANGER;
 pub struct PoolsView {
     /// Macro dont on modifie les lignes, et le texte en cours.
     editing: Option<(u32, String)>,
+    /// Store dans un preset : en éventail (les valeurs de la sélection, réétalées à l'usage).
+    store_fan: bool,
 }
 
 /// Touche Store : armée, le prochain clic dans un pool, sur un executor ou une
@@ -110,11 +112,13 @@ struct Item {
     detail: String,
     /// Vignette du gobo (preset Gobo).
     gobo: Option<folie_fixture::gobo::Image>,
+    /// Preset en éventail : ses points, dessinés en petite courbe.
+    fan: Option<Vec<f32>>,
 }
 
 impl PoolsView {
     pub fn new() -> Self {
-        Self { editing: None }
+        Self { editing: None, store_fan: false }
     }
 
     /// Pool de groupes. Renvoie le résultat de l'action faite, s'il y en a une.
@@ -143,6 +147,7 @@ impl PoolsView {
                     executors: Vec::new(),
                     detail: format!("{} cible(s)", g.targets.len()),
                     gobo: None,
+                    fan: None,
                 }
             })
             .collect();
@@ -174,6 +179,14 @@ impl PoolsView {
         store_armed: &mut bool,
     ) -> Option<Result<Outcome, CommandError>> {
         toolbar(ui, store_armed);
+        if *store_armed {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.store_fan, "En éventail").on_hover_text(
+                    "Retenir l'éventail des valeurs de la sélection (2 à 5 points), pour l'étaler ensuite sur n'importe quelle sélection (Store Preset 1.5 Fan)",
+                );
+            });
+            ui.add_space(4.0);
+        }
         family_tabs(ui, family);
         ui.add_space(4.0);
         let current = *family;
@@ -192,6 +205,12 @@ impl PoolsView {
                 // qui en prennent les valeurs par leur type ou leurs attributs.
                 let mut contained: BTreeSet<FixtureId> = p.values.keys().copied().collect();
                 contained.extend(selected.iter().filter(|id| p.reach(&console.show.patch, **id).is_some()));
+                // En éventail : toute fixture qui a l'un de ses attributs.
+                contained.extend(selected.iter().filter(|id| {
+                    console.show.patch.get(**id).is_some_and(|f| {
+                        f.mode().parameters.iter().any(|parameter| p.fan.contains_key(&parameter.attribute.key()))
+                    })
+                }));
                 let color = (current == FeatureGroup::Color)
                     .then(|| folie_control::preset_color(p, &console.show.patch))
                     .flatten()
@@ -204,22 +223,26 @@ impl PoolsView {
                     coverage: Coverage::of(&selected, &contained),
                     marker: in_programmer.contains(&(current, *n)).then_some(theme::PROGRAMMER),
                     executors: in_use.get(&(current, *n)).cloned().unwrap_or_default(),
-                    detail: format!("{} fixture(s)", p.values.len()),
+                    detail: if p.is_fan() { "en éventail".to_string() } else { format!("{} fixture(s)", p.values.len()) },
                     gobo: (current == FeatureGroup::Gobo)
                         .then(|| folie_control::preset_gobo(p, &console.show.patch))
                         .flatten(),
+                    fan: p.fan.values().next().cloned(),
                 }
             })
             .collect();
         let action = grid(ui, ("presets", current), &items, *store_armed, false)?;
         Some(match action {
             CellAction::Click(number) => {
-                let result = if *store_armed {
+                let result = if *store_armed && self.store_fan {
+                    console.store_fan_preset(current, number, None)
+                } else if *store_armed {
                     console.store_preset(current, number, None)
                 } else {
                     console.apply_preset(current, number)
                 };
                 *store_armed = false;
+                self.store_fan = false;
                 result
             }
             CellAction::Rename(number, name) => console.label(Object::Preset(current, number), name),
@@ -266,6 +289,7 @@ impl PoolsView {
                     executors: Vec::new(),
                     detail,
                     gobo: None,
+                    fan: None,
                 }
             })
             .collect();
@@ -496,6 +520,22 @@ fn cell(ui: &mut egui::Ui, number: u32, item: Option<&Item>, armed: bool) -> egu
     let galley = painter.layout_job(job);
     painter.galley(egui::pos2(text_left, rect.top() + 22.0), galley, theme::TEXT);
 
+    // Preset en éventail : ses points en petite courbe, en bas à gauche.
+    if let Some(points) = &item.fan
+        && points.len() >= 2
+    {
+        let area = egui::Rect::from_min_size(egui::pos2(text_left, rect.bottom() - 15.0), egui::vec2(34.0, 10.0));
+        let line: Vec<egui::Pos2> = points
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let x = area.left() + area.width() * i as f32 / (points.len() - 1) as f32;
+                egui::pos2(x, area.bottom() - area.height() * v / 100.0)
+            })
+            .collect();
+        painter.add(egui::Shape::line(line, Stroke::new(1.5, item.accent)));
+    }
+
     // Badge des executors qui jouent ce preset.
     if let Some(first) = item.executors.first() {
         let badge = if item.executors.len() > 1 { format!("E{first}+") } else { format!("E{first}") };
@@ -506,7 +546,7 @@ fn cell(ui: &mut egui::Ui, number: u32, item: Option<&Item>, armed: bool) -> egu
         painter.galley(badge_rect.min + egui::vec2(4.0, 1.0), galley, Color32::BLACK);
     }
 
-    let label = format!("{number}\n{}", item.name);
+    let label = if item.fan.is_some() { format!("{number}\n{} (éventail)", item.name) } else { format!("{number}\n{}", item.name) };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     response
 }
