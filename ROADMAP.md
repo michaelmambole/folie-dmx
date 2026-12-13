@@ -3,6 +3,11 @@
 Estimations pour un développement **à temps partiel** (soirs et week-ends).
 Objectif : une console utilisable en spectacle en **6 à 9 mois**, puis enrichissement.
 
+**État au 13 décembre 2026 : version 0.9.1** (pré-version). Les phases 1 à 6 sont faites,
+ainsi que le son, le MIDI, le timecode et la distribution sur Mac, Windows et Linux.
+Ce qui manque surtout maintenant, ce sont des **essais sur du vrai matériel** (voir
+*Prochaines étapes* en bas de page).
+
 ## Phase 1 — Noyau DMX ✅
 - [x] Univers, trait de sortie, sortie virtuelle
 - [x] Pilote Enttec USB Pro (trame label 6, paramètres, numéro de série)
@@ -39,14 +44,18 @@ Objectif : une console utilisable en spectacle en **6 à 9 mois**, puis enrichis
 - [x] Fichier de show `.folie` (JSON versionné, fiches embarquées), écriture atomique
 - [x] Sauvegarde automatique toutes les 30 s, récupération après plantage,
       confirmation avant de perdre des modifications, réouverture du dernier show
-- [ ] Inversion pan/tilt, univers multiples
-- [ ] Import GDTF
+- [x] Montage des lyres : pan ou tilt inversé, pan et tilt échangés, appliqué à la sortie DMX
+      (programmer, presets et cues gardent les valeurs d'un appareil posé droit) ; **à essayer sur appareil**
+- [x] Univers multiples (patch sur plusieurs univers, Art-Net et sACN par univers)
+- [x] Import GDTF et QLC+, éditeur de fiches, bibliothèque personnelle
+- [x] Bibliothèque de 2294 fiches (toute Open Fixture Library, fiches QLC+ converties, génériques),
+      recherche en ligne, vignettes des gobos
 
 ## Phase 3 — Programmer (≈ 1,5 mois)
 - [x] Couche de contrôle `folie-control` : sélection ordonnée, groupes, presets, commandes
 - [x] Groupes (ordre de sélection conservé), pool cliquable, enregistrés dans le show
-- [x] Presets par famille numérotée comme grandMA2 (1 Dimmer … 7 Contrôle), pool cliquable
-- [x] Ligne de commande style MA avec abréviations et historique :
+- [x] Presets par famille numérotée (1 Dimmer … 7 Contrôle), pool cliquable
+- [x] Ligne de commande avec abréviations et historique :
       `Fixture 1 Thru 4 - 2 At 50`, `Group 2 At Full`, `Fixture 5.1 Thru 5.4`, `Preset 4.1`,
       `Store Group 3 "Cour"`, `Store Preset 4.1`, `Label`, `Delete`, `Clear`, `ClearAll`
 - [x] Presets référencés (et non recopiés) : faits avec les cues, phase 4
@@ -128,8 +137,9 @@ Objectif : une console utilisable en spectacle en **6 à 9 mois**, puis enrichis
 ## Phase 6 — Réseau et télécommande (≈ 1,5 à 2 mois)
 - [x] Sortie Art-Net (ArtDmx vers un node ou en diffusion), en plus de la sortie choisie
 - [x] Sortie sACN (E1.31) : multicast ou node, univers 1 à 63999, priorité, en plus de la sortie choisie
-- [ ] Univers multiples (l'USB Pro n'en gère qu'un), découverte des nodes (ArtPoll)
-- MIDI pour piloter depuis une surface externe
+- [x] Univers multiples (l'USB Pro n'en gère qu'un), découverte des nodes (ArtPoll), mode invité
+      (Folie n'envoie que ce qu'elle pilote, à côté d'une autre console)
+- [x] MIDI pour piloter depuis une surface externe (voir plus bas)
 - [x] **Télécommande web** (crate `folie-remote`) : serveur axum + WebSockets, page HTML/JS
       embarquée dans le binaire ; executors de la page (faders, Go/Back/Off, Flash maintenu,
       Bascule, macros), pages, Go/Back de l'executor choisi, blackout, ligne de commande avec
@@ -146,5 +156,43 @@ Objectif : une console utilisable en spectacle en **6 à 9 mois**, puis enrichis
 
 Un seul show et un seul programmer : plusieurs moyens de piloter, pas de multi-utilisateur.
 
+## Phase 7 — Son, MIDI et timecode ✅
+- [x] **MIDI** : apprentissage des commandes, retour LED et faders motorisés, profil Arturia MiniLab 3
+      (pads à la couleur des executors), MIDI Show Control ; **jamais essayé avec un vrai contrôleur**
+- [x] **Timecode** MIDI (MTC) : cues déclenchées au timecode, séquences qui suivent le TC
+- [x] **Lecture de sons** : `Sound 3`, fondus, paires de sorties par son, pré-écoute au casque,
+      enchaînements (fin, pause, fondu croisé), marqueurs qui lancent une commande, séquence qui suit un son ;
+      **jamais entendu sur de vrais haut-parleurs**
+- [x] Réaction au son en direct (entrée audio, beat, tempo)
+
+## Phase 8 — Distribution ✅
+- [x] macOS 10.13 ou plus (Intel et Apple Silicon), DMG signé et notarisé
+- [x] Windows 10 / 11, exécutables signés
+- [x] Linux PC et Raspberry Pi 4 / 5 : AppImage et .deb, compilés et démarrés par la CI ;
+      **jamais essayé sur une vraie machine Linux**
+- [x] Manuel illustré en PDF (captures générées par les tests), aide des commandes (F1)
+- [x] Copies de secours datées, Oops (30 niveaux), fenêtres qui rouvrent à leur place
+
+## Depuis la fin des phases (versions 0.5 à 0.9)
+- [x] Régie : Follow et Wait, Grand Master, Highlight avec Next / Previous, Copy et Move de cues,
+      At Cue et Update, Pause d'executor, Park, 4 masters de vitesse
+- [x] Éventails : `At 0 Thru 100`, Fan 1 à 5 et Wings 2 à 8, communs aux valeurs, aux temps et aux effets
+- [x] Temps du programmer (Fade, Delay, en éventail), Prog Time, frise des temps à la souris
+- [x] Presets globaux et universels, presets en éventail (`Store Preset 1.5 Fan`)
+- [x] Effets à pas : chaque pas est un preset ou les valeurs du programmer, transition du saut au glissé
+- [x] Executors : « le fader mène tout » (couleur, position… glissent avec le fader), jusqu'à deux faders
+      en plus par executor (ligne de commande, OSC, MIDI, télécommande)
+- [x] Icônes dans toute l'interface
+- [x] Essai d'adresses : commande `Dmx` (canaux, plages, univers entier, éventail), plusieurs canaux
+      choisis à la souris dans la grille de Sortie DMX, pastille « canaux forcés »
+
+## Prochaines étapes
+- [ ] **Séance d'essai au gril** : lyres montées tête en bas (Montage), temps du programmer et
+      éventails, effets à pas, fader qui mène tout, commande `Dmx` sur chaque projecteur
+- [ ] Essais avec un vrai contrôleur MIDI, un vrai téléphone, de vrais haut-parleurs, une vraie machine Linux
+- [ ] Interfaces Open DMX, DMX4ALL et uDMX sur matériel
+- [ ] Canaux commutés complets
+- [ ] Plusieurs fenêtres d'un même type, dispositions embarquées dans le show
+
 ## Plus tard (hors périmètre initial)
-- Visualiseur 3D, multi-utilisateur, timecode, import de shows MA
+- Visualiseur 3D (ou export MVR vers un visualiseur existant), multi-utilisateur
