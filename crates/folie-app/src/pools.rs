@@ -35,7 +35,12 @@ pub struct PoolsView {
 /// cue enregistre au lieu de rappeler. Une seule pour toute l'application.
 pub fn store_button(ui: &mut egui::Ui, armed: &mut bool) {
     let text = RichText::new("Store").family(theme::medium());
-    let button = if *armed { egui::Button::new(text.color(Color32::WHITE)).fill(ARMED) } else { egui::Button::new(text) };
+    let mark = theme::icon(crate::icons::STORE).size(14.0);
+    let button = if *armed {
+        theme::icon_button(mark.color(Color32::WHITE), text.color(Color32::WHITE)).fill(ARMED)
+    } else {
+        theme::icon_button(mark.color(Color32::from_rgb(255, 138, 132)), text)
+    };
     store_with(ui, armed, button);
 }
 
@@ -49,7 +54,7 @@ pub fn store_key(ui: &mut egui::Ui, armed: &mut bool) {
     store_with(ui, armed, button);
 }
 
-fn store_with(ui: &mut egui::Ui, armed: &mut bool, button: egui::Button<'_>) {
+fn store_with(ui: &mut egui::Ui, armed: &mut bool, button: theme::Named<'_>) {
     let help = "Armer (touche S), puis cliquer une case de pool, un executor ou une cue pour y enregistrer (Échap pour annuler)";
     if ui.add(button).on_hover_text(help).clicked() {
         *armed = !*armed;
@@ -376,9 +381,11 @@ fn family_tabs(ui: &mut egui::Ui, family: &mut FeatureGroup) {
     ui.horizontal_wrapped(|ui| {
         for f in FeatureGroup::ALL {
             let selected = *family == f;
-            let text = RichText::new(format!("{} {}", f.preset_number(), f.label()));
+            let name = format!("{} {}", f.preset_number(), f.label());
+            let text = RichText::new(&name);
             let text = if selected { text.color(theme::TEXT) } else { text.color(theme::MUTED) };
-            let response = ui.selectable_label(selected, text);
+            let mark = theme::icon(theme::family_icon(f)).size(14.0).color(theme::family_color(f));
+            let response = ui.add(theme::icon_button(mark, text).frame(false).selected(selected));
             let rect = response.rect;
             let height = if selected { 2.0 } else { 1.0 };
             let line = egui::Rect::from_min_max(

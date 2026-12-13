@@ -76,6 +76,81 @@ impl Source {
     pub const ALL: [Source; 5] = [Self::Programmer, Self::Executor, Self::Effect, Self::Parked, Self::Default];
 }
 
+/// Police des icônes (voir le module `icons`).
+pub fn icons() -> FontFamily {
+    FontFamily::Name("icons".into())
+}
+
+/// Une icône, à la taille du texte qui l'accompagne d'ordinaire.
+pub fn icon(glyph: &str) -> egui::RichText {
+    egui::RichText::new(glyph).family(icons()).size(15.0)
+}
+
+/// Bouton qui garde un nom lisible : les lecteurs d'écran (et les tests) lisent ce nom,
+/// pas le caractère de l'icône.
+pub struct Named<'a> {
+    button: egui::Button<'a>,
+    name: String,
+    selected: Option<bool>,
+}
+
+impl<'a> Named<'a> {
+    pub fn fill(mut self, color: Color32) -> Self {
+        self.button = self.button.fill(color);
+        self
+    }
+
+    pub fn stroke(mut self, stroke: Stroke) -> Self {
+        self.button = self.button.stroke(stroke);
+        self
+    }
+
+    pub fn min_size(mut self, size: egui::Vec2) -> Self {
+        self.button = self.button.min_size(size);
+        self
+    }
+
+    pub fn frame(mut self, frame: bool) -> Self {
+        self.button = self.button.frame(frame);
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.button = self.button.selected(selected);
+        self.selected = Some(selected);
+        self
+    }
+}
+
+impl egui::Widget for Named<'_> {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let response = ui.add(self.button);
+        let enabled = ui.is_enabled();
+        let role = egui::accesskit::Role::Button;
+        response.widget_info(|| match self.selected {
+            Some(selected) => egui::WidgetInfo::selected(role, enabled, selected, &self.name),
+            None => egui::WidgetInfo::labeled(role, enabled, &self.name),
+        });
+        response
+    }
+}
+
+/// Bouton icône puis texte, nommé par son texte.
+pub fn icon_button<'a>(icon: egui::RichText, text: egui::RichText) -> Named<'a> {
+    let name = text.text().to_string();
+    Named { button: egui::Button::new((icon, text)), name, selected: None }
+}
+
+/// Bouton ordinaire mis au même type que les boutons à icône.
+pub fn named<'a>(button: egui::Button<'a>, name: impl Into<String>) -> Named<'a> {
+    Named { button, name: name.into(), selected: None }
+}
+
+/// Bouton à icône seule : son nom s'affiche en infobulle et se lit à l'écran.
+pub fn icon_only<'a>(icon: egui::RichText, name: impl Into<String>) -> Named<'a> {
+    Named { button: egui::Button::new(icon), name: name.into(), selected: None }
+}
+
 /// Police des titres et des boutons importants.
 pub fn medium() -> FontFamily {
     FontFamily::Name("medium".into())
@@ -89,6 +164,8 @@ fn fonts() -> FontDefinitions {
     add(&mut fonts, "inter", include_bytes!("../assets/fonts/Inter-Regular.ttf"));
     add(&mut fonts, "inter-medium", include_bytes!("../assets/fonts/Inter-Medium.ttf"));
     add(&mut fonts, "jetbrains-mono", include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"));
+    add(&mut fonts, "icons", include_bytes!("../assets/fonts/TablerIcons-Folie.ttf"));
+    fonts.families.insert(icons(), vec!["icons".to_string()]);
 
     // Nos polices d'abord ; celles d'egui restent derrière pour les caractères rares.
     let fallback = |fonts: &FontDefinitions, family: FontFamily| fonts.families.get(&family).cloned().unwrap_or_default();
@@ -187,6 +264,11 @@ pub fn section(ui: &mut egui::Ui, title: &str) {
 /// Titre de section repliable : chevron et titre en capitales, toute la ligne est cliquable.
 /// Renvoie `true` quand on a cliqué (l'appelant bascule l'état).
 pub fn collapsible_section(ui: &mut egui::Ui, title: &str, open: bool) -> bool {
+    collapsible_section_icon(ui, None, title, open)
+}
+
+/// Titre de section repliable précédé d'une icône dans sa couleur (une famille d'attributs).
+pub fn collapsible_section_icon(ui: &mut egui::Ui, icon_mark: Option<(&str, Color32)>, title: &str, open: bool) -> bool {
     let text = title.to_uppercase();
     let galley = egui::WidgetText::from(egui::RichText::new(&text).size(11.0).extra_letter_spacing(0.8)).into_galley(
         ui,
@@ -206,7 +288,14 @@ pub fn collapsible_section(ui: &mut egui::Ui, title: &str, open: bool) -> bool {
     };
     let painter = ui.painter();
     painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
-    painter.galley(egui::pos2(rect.left() + 16.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    let mut left = rect.left() + 16.0;
+    if let Some((glyph, tint)) = icon_mark {
+        let mark = egui::WidgetText::from(icon(glyph).size(13.0)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+        let width = mark.size().x;
+        painter.galley(egui::pos2(left, rect.center().y - mark.size().y / 2.0), mark, tint);
+        left += width + 6.0;
+    }
+    painter.galley(egui::pos2(left, rect.center().y - galley.size().y / 2.0), galley, color);
     let response = response.on_hover_text(if open { "Replier" } else { "Déplier" });
     response.widget_info(|| egui::WidgetInfo::selected(egui::accesskit::Role::DisclosureTriangle, true, open, &text));
     response.clicked()
@@ -233,27 +322,41 @@ pub fn legend(ui: &mut egui::Ui) {
 }
 
 /// Touche de jeu de la barre du haut (STORE, CLEAR, BLACKOUT) : capitales, cadre coloré.
-pub fn key_button(text: &str, stroke: Color32, fill: Color32, color: Color32) -> egui::Button<'_> {
-    let text = egui::RichText::new(text).family(medium()).size(12.5).extra_letter_spacing(0.6).color(color);
-    egui::Button::new(text).fill(fill).stroke(Stroke::new(1.0, stroke)).min_size(egui::vec2(70.0, 26.0))
+pub fn key_button(text: &str, stroke: Color32, fill: Color32, color: Color32) -> Named<'static> {
+    let glyph = match text {
+        "STORE" => crate::icons::STORE,
+        "CLEAR" => crate::icons::CLEAR,
+        "BLIND" => crate::icons::BLIND,
+        "HIGHLIGHT" => crate::icons::HIGHLIGHT,
+        "BLACKOUT" => crate::icons::BLACKOUT,
+        _ => "",
+    };
+    let label = egui::RichText::new(text).family(medium()).size(12.5).extra_letter_spacing(0.6).color(color);
+    let button = if glyph.is_empty() {
+        Named { button: egui::Button::new(label), name: text.to_string(), selected: None }
+    } else {
+        icon_button(icon(glyph).size(14.0).color(color), label)
+    };
+    button.fill(fill).stroke(Stroke::new(1.0, stroke)).min_size(egui::vec2(70.0, 26.0))
 }
 
-/// Pastille d'état de la barre du haut : un point (vert actif, rouge en erreur, gris
-/// sinon) et un libellé discret. Cliquable.
-pub fn status_chip(ui: &mut egui::Ui, label: &str, state: Option<Color32>) -> egui::Response {
+/// Pastille d'état de la barre du haut : une icône colorée selon l'état (vert actif,
+/// rouge en erreur, gris sinon) et un libellé discret. Cliquable.
+pub fn status_chip(ui: &mut egui::Ui, glyph: &str, label: &str, state: Option<Color32>) -> egui::Response {
     let text = egui::RichText::new(label).size(12.0).color(if state.is_some() { TEXT } else { MUTED });
     let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
-    const DOT: f32 = 7.0;
+    let mark = egui::WidgetText::from(icon(glyph).size(14.0)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
     const PAD: f32 = 7.0;
-    let size = egui::vec2(PAD + DOT + 6.0 + galley.size().x + PAD, 24.0);
+    let size = egui::vec2(PAD + mark.size().x + 5.0 + galley.size().x + PAD, 24.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter();
     if response.hovered() {
         painter.rect_filled(rect, RADIUS, SURFACE_2);
     }
-    let dot = egui::pos2(rect.left() + PAD + DOT / 2.0, rect.center().y);
-    painter.circle_filled(dot, DOT / 2.0, state.unwrap_or(DEFAULT));
-    let text_pos = egui::pos2(rect.left() + PAD + DOT + 6.0, rect.center().y - galley.size().y / 2.0);
+    let mark_width = mark.size().x;
+    let mark_pos = egui::pos2(rect.left() + PAD, rect.center().y - mark.size().y / 2.0);
+    painter.galley(mark_pos, mark, state.unwrap_or(DEFAULT));
+    let text_pos = egui::pos2(rect.left() + PAD + mark_width + 5.0, rect.center().y - galley.size().y / 2.0);
     painter.galley(text_pos, galley, TEXT);
     let label = label.to_string();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, &label));
@@ -398,6 +501,19 @@ pub fn fader(ui: &mut egui::Ui, level: &mut f32, color: Color32, enabled: bool, 
 }
 
 /// Couleur repère d'une famille de presets.
+pub fn family_icon(family: folie_fixture::FeatureGroup) -> &'static str {
+    use folie_fixture::FeatureGroup as F;
+    match family {
+        F::Dimmer => crate::icons::DIMMER,
+        F::Position => crate::icons::POSITION,
+        F::Gobo => crate::icons::GOBO,
+        F::Color => crate::icons::COLOR,
+        F::Beam => crate::icons::BEAM,
+        F::Focus => crate::icons::FOCUS,
+        F::Control => crate::icons::CONTROL,
+    }
+}
+
 pub fn family_color(family: folie_fixture::FeatureGroup) -> Color32 {
     use folie_fixture::FeatureGroup as F;
     match family {
@@ -477,5 +593,18 @@ mod tests {
         assert!((last - 0.77).abs() < 0.01, "Maj : fin, à partir de la valeur atteinte : {last}");
         harness.event(press(x(0.95), false, egui::Modifiers::SHIFT));
         harness.run_steps(1);
+    }
+
+    /// Une icône absente de la police ferait planter l'interface : toutes doivent y être.
+    #[test]
+    fn every_icon_is_in_the_font() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let mut output = ctx.run_ui(Default::default(), |_| {});
+        output.textures_delta.clear();
+        let font = FontId::new(15.0, icons());
+        for glyph in crate::icons::ALL {
+            assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, glyph)), "icône {:x} absente", glyph.chars().next().unwrap() as u32);
+        }
     }
 }

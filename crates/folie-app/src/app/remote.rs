@@ -191,7 +191,7 @@ impl FolieApp {
                 lines.join("\n")
             }
         };
-        let response = theme::status_chip(ui, &label, active.then_some(theme::GO)).on_hover_text(help);
+        let response = theme::status_chip(ui, crate::icons::REMOTE, &label, active.then_some(theme::GO)).on_hover_text(help);
         egui::Popup::menu(&response)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {

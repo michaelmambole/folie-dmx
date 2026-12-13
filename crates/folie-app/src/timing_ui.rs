@@ -130,10 +130,10 @@ impl TimingView {
 
         ui.horizontal(|ui| {
             let help = "Rejoue la sélection depuis ce qui est sous le programmer, à ces temps, même sans Prog Time";
-            if ui.button("Essayer").on_hover_text(help).clicked() {
+            if ui.add(theme::icon_button(theme::icon(crate::icons::TRY), RichText::new("Essayer"))).on_hover_text(help).clicked() {
                 action = Some(console.replay_times(self.family));
             }
-            if ui.button("Effacer les temps").on_hover_text("Retire ces temps du programmer : la cue prendra son fondu").clicked() {
+            if ui.add(theme::icon_button(theme::icon(crate::icons::ERASER), RichText::new("Effacer les temps"))).on_hover_text("Retire ces temps du programmer : la cue prendra son fondu").clicked() {
                 action = Some(Ok(console.clear_times(self.family)));
             }
             let note = if console.prog_time().on {

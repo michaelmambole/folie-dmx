@@ -649,14 +649,14 @@ impl FolieApp {
                     let count = self.artnet_universes.iter().filter(|u| self.artnet.route(**u).enabled).count();
                     let plural = if count > 1 { "s" } else { "" };
                     let help = format!("Art-Net vers {}, {count} univers envoyé{plural} : réglages dans la fenêtre Sortie DMX", self.artnet.destination);
-                    if theme::status_chip(ui, "Art-Net", Some(theme::GO)).on_hover_text(help).clicked() {
+                    if theme::status_chip(ui, crate::icons::NETWORK, "Art-Net", Some(theme::GO)).on_hover_text(help).clicked() {
                         self.windows.open(crate::workspace::WindowKind::Output);
                     }
                 }
                 if self.sacn.enabled {
                     let to = if self.sacn.destination.trim().is_empty() { "multicast".to_string() } else { self.sacn.destination.clone() };
                     let help = format!("sACN univers {} ({to}) : réglages dans la fenêtre Sortie DMX", self.sacn.universe);
-                    if theme::status_chip(ui, "sACN", Some(theme::GO)).on_hover_text(help).clicked() {
+                    if theme::status_chip(ui, crate::icons::NETWORK, "sACN", Some(theme::GO)).on_hover_text(help).clicked() {
                         self.windows.open(crate::workspace::WindowKind::Output);
                     }
                 }
@@ -683,6 +683,8 @@ impl FolieApp {
     fn play_keys(&mut self, ui: &mut egui::Ui) {
         // Serré : la barre doit tenir sur une ligne dès 1440 points (MacBook Air 13 pouces).
         ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().button_padding.x = 6.0;
+        ui.spacing_mut().icon_spacing = 4.0;
         crate::pools::store_key(ui, &mut self.store_armed);
         let clear_help = "Vide le programmer : fixtures à leurs valeurs par défaut, canaux forcés relâchés";
         if ui.add(theme::key_button("CLEAR", theme::LINE, theme::SURFACE_2, theme::TEXT)).on_hover_text(clear_help).clicked() {
@@ -779,7 +781,7 @@ impl FolieApp {
             OutputChoice::Virtual => None,
             _ => Some(theme::GO),
         };
-        let response = theme::status_chip(ui, &label, state).on_hover_text(format!("{help} ; clic : choisir la sortie"));
+        let response = theme::status_chip(ui, crate::icons::DMX, &label, state).on_hover_text(format!("{help} ; clic : choisir la sortie"));
         let mut action = None;
         egui::Popup::menu(&response).show(|ui| {
             action = interface_menu(ui, &self.ports, &self.udmx, &self.output);
@@ -1672,6 +1674,9 @@ mod tests {
         workspace.windows.clear();
         let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(1440.0, 900.0));
         harness.run_steps(3);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            harness.render().expect("rendu").save(std::path::Path::new(&dir).join("top-bar.png")).unwrap();
+        }
         let rect = |label: &str| harness.get_all_by_label(label).next().unwrap().rect();
         let (store, go, menus) = (rect("STORE"), rect("GO"), rect("Fenêtres"));
         assert!(store.center().y - menus.center().y < 4.0, "STORE sur la ligne des menus : {store:?} / {menus:?}");

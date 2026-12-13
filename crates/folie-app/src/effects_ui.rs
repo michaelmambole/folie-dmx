@@ -102,7 +102,7 @@ fn tempo_card(ui: &mut egui::Ui, console: &mut Console) -> Action {
             ui.painter().circle_filled(rect.center(), 5.0, color);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let tap = egui::Button::new(RichText::new("Tap").family(theme::medium())).min_size(vec2(64.0, 26.0));
+                let tap = theme::icon_button(theme::icon(crate::icons::TAP), RichText::new("Tap").family(theme::medium())).min_size(vec2(64.0, 26.0));
                 if ui.add(tap).on_hover_text("Taper en rythme pour régler le tempo").clicked()
                     && let Some(outcome) = console.tap_tempo()
                 {
@@ -356,11 +356,11 @@ fn effect_card(ui: &mut egui::Ui, index: usize, effect: &mut Effect, presets: &[
             let count = effect.targets.len();
             ui.label(RichText::new(format!("{count} cible{}", if count > 1 { "s" } else { "" })).size(11.5).color(theme::MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let text = RichText::new("Arrêter").color(Color32::from_rgb(255, 138, 132));
-                let button = egui::Button::new(text).stroke(egui::Stroke::new(1.0, theme::DANGER));
+                let mark = theme::icon(crate::icons::SQUARE).color(Color32::from_rgb(255, 138, 132));
+                let button = theme::icon_only(mark, "Arrêter").stroke(egui::Stroke::new(1.0, theme::DANGER));
                 stop = ui.add(button).on_hover_text(format!("Arrêter « {} »", effect.name)).clicked();
-                let help = "Enregistrer cet effet dans Mes effets, pour le relancer sur une autre sélection";
-                to_pool = ui.button("Au pool").on_hover_text(help).clicked();
+                let help = "Au pool : enregistrer cet effet dans Mes effets, pour le relancer sur une autre sélection";
+                to_pool = ui.add(theme::icon_only(theme::icon(crate::icons::ARCHIVE), "Au pool")).on_hover_text(help).clicked();
             });
         });
         ui.add_space(4.0);

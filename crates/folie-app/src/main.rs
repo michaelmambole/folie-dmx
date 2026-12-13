@@ -11,6 +11,7 @@ mod fixture_sheet;
 mod fixture_editor;
 mod fixtures;
 mod gobo_ui;
+mod icons;
 mod library_ui;
 mod monitor;
 mod ofl_online;

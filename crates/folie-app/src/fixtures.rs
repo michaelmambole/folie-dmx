@@ -617,15 +617,17 @@ let ofl = library.ofl();
                 ui.label(RichText::new(title).size(18.0).family(theme::medium()));
                 ui.label(RichText::new(fixture.fixture_type.display_name()).color(theme::MUTED));
                 ui.add_space(12.0);
-                if ui.add(theme::primary_button("Full")).on_hover_text("Dimmer à 100 %, shutter ouvert").clicked() {
+                let dark = Color32::from_rgb(10, 40, 30);
+                let full = theme::icon_button(theme::icon(crate::icons::FULL).color(dark), RichText::new("Full").family(theme::medium()).color(dark)).fill(theme::GO);
+                if ui.add(full).on_hover_text("Dimmer à 100 %, shutter ouvert").clicked() {
                     console.full();
                 }
                 let help = "Retire la sélection du programmer : elle revient aux executors ou à ses valeurs par défaut (R)";
-                if ui.button("Retirer").on_hover_text(help).clicked() {
+                if ui.add(theme::icon_button(theme::icon(crate::icons::REMOVE), RichText::new("Retirer"))).on_hover_text(help).clicked() {
                     console.release_selection();
                 }
                 let help = "Marque la sélection « relâchée » : Store l'enregistre, et la séquence cesse de la tenir à cette cue (Maj-R)";
-                if ui.button("Release").on_hover_text(help).clicked() {
+                if ui.add(theme::icon_button(theme::icon(crate::icons::RELEASE), RichText::new("Release"))).on_hover_text(help).clicked() {
                     // Seule erreur possible : aucune sélection, et ce panneau n'apparaît qu'avec une sélection.
                     let _ = console.release_in_programmer();
                 }
@@ -639,7 +641,8 @@ let ofl = library.ofl();
                 } else {
                     ("Park", "Fige la sélection à ce qu'elle sort, quoi que fassent le programmer, les executors et le Grand Master")
                 };
-                let button = egui::Button::new(RichText::new(text).color(theme::PARKED)).stroke(egui::Stroke::new(1.0, theme::PARKED.gamma_multiply(0.6)));
+                let button = theme::icon_button(theme::icon(crate::icons::PARK).color(theme::PARKED), RichText::new(text).color(theme::PARKED))
+                    .stroke(egui::Stroke::new(1.0, theme::PARKED.gamma_multiply(0.6)));
                 if ui.add(button).on_hover_text(help).clicked() {
                     action = Some(if parked { console.unpark(false) } else { console.park() });
                 }
@@ -704,7 +707,7 @@ let ofl = library.ofl();
                 theme::card(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     let open = !self.collapsed.contains(&group);
-                    if theme::collapsible_section(ui, group.label(), open) && !self.collapsed.remove(&group) {
+                    if theme::collapsible_section_icon(ui, Some((theme::family_icon(group), theme::family_color(group))), group.label(), open) && !self.collapsed.remove(&group) {
                         self.collapsed.insert(group);
                     }
                     if !open {
@@ -1308,9 +1311,12 @@ pub(crate) fn prog_time_bar(ui: &mut egui::Ui, console: &mut Console) -> Option<
     let current = console.prog_time();
     let mut wanted = current;
     let button = if current.on {
-        egui::Button::new(RichText::new("Prog Time").color(Color32::from_rgb(40, 32, 6))).fill(theme::EXECUTOR).stroke(egui::Stroke::new(1.0, theme::EXECUTOR))
+        let dark = Color32::from_rgb(40, 32, 6);
+        theme::icon_button(theme::icon(crate::icons::PROG_TIME).color(dark), RichText::new("Prog Time").color(dark))
+            .fill(theme::EXECUTOR)
+            .stroke(egui::Stroke::new(1.0, theme::EXECUTOR))
     } else {
-        egui::Button::new(RichText::new("Prog Time").color(theme::EXECUTOR))
+        theme::icon_button(theme::icon(crate::icons::PROG_TIME).color(theme::EXECUTOR), RichText::new("Prog Time").color(theme::EXECUTOR))
             .fill(theme::EXECUTOR.gamma_multiply(0.12))
             .stroke(egui::Stroke::new(1.0, theme::EXECUTOR.gamma_multiply(0.6)))
     };

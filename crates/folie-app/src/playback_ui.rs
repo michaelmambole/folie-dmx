@@ -275,7 +275,23 @@ fn mode_buttons(ui: &mut egui::Ui, console: &mut Console, executor: u32, held: &
         let text = RichText::new(text).size(12.0);
         egui::Button::new(if assigned { text } else { text.color(theme::MUTED) })
     };
-    let key = |text: &'static str| if assigned { theme::primary_button(text) } else { quiet(text) };
+    // Back et Off en icônes seules : les cartes sont étroites.
+    let quiet_icon = |glyph: &'static str, name: &'static str| {
+        let mark = theme::icon(glyph).size(14.0);
+        theme::icon_only(if assigned { mark } else { mark.color(theme::MUTED) }, name)
+    };
+    let key = |text: &'static str| -> theme::Named<'static> {
+        let label = RichText::new(text).family(theme::medium());
+        match (assigned, text) {
+            (true, "Go") => {
+                let dark = Color32::from_rgb(10, 40, 30);
+                theme::icon_button(theme::icon(crate::icons::PLAY).size(13.0).color(dark), label.color(dark)).fill(theme::GO)
+            }
+            (true, _) => theme::named(theme::primary_button(text), text),
+            (false, "Go") => theme::icon_button(theme::icon(crate::icons::PLAY).size(13.0).color(theme::MUTED), RichText::new(text).size(12.0).color(theme::MUTED)),
+            (false, _) => theme::named(quiet(text), text),
+        }
+    };
     let mut action = None;
     match mode {
         ExecutorMode::Go | ExecutorMode::Kill => {
@@ -289,8 +305,8 @@ fn mode_buttons(ui: &mut egui::Ui, console: &mut Console, executor: u32, held: &
             // Les clics sont notés d'abord, puis joués : la console n'est empruntée qu'une fois.
             let (mut go, mut back, mut off) = (false, false, false);
             let mut back_off = |ui: &mut egui::Ui| {
-                back |= ui.add_sized([small, 24.0], quiet("Back")).on_hover_text(format!("Back executor {executor}", executor = executor_label(executor))).clicked();
-                off |= ui.add_sized([small, 24.0], quiet("Off")).on_hover_text(format!("Éteindre l'executor {executor}", executor = executor_label(executor))).clicked();
+                back |= ui.add_sized([small, 24.0], quiet_icon(crate::icons::BACK, "Back")).on_hover_text(format!("Back executor {executor}", executor = executor_label(executor))).clicked();
+                off |= ui.add_sized([small, 24.0], quiet_icon(crate::icons::STOP, "Off")).on_hover_text(format!("Éteindre l'executor {executor}", executor = executor_label(executor))).clicked();
             };
             ui.horizontal(|ui| {
                 let help = if mode == ExecutorMode::Kill {
@@ -1447,20 +1463,22 @@ pub fn main_go(ui: &mut egui::Ui, console: &mut Console, with_name: bool) -> Act
                 ui.label(RichText::new(&name).size(12.0).color(theme::MUTED));
             }
             Piece::Back => {
-                if ui.button("Back").on_hover_text(format!("GO principal : Back executor {label}")).clicked() {
+                let back = theme::icon_only(theme::icon(crate::icons::BACK), "Back").min_size(egui::vec2(34.0, 26.0));
+                if ui.add(back).on_hover_text(format!("GO principal : Back executor {label}")).clicked() {
                     action = Some(console.back(Some(executor)));
                 }
             }
             Piece::Pause => {
                 let button = if paused {
-                    egui::Button::new(RichText::new("Pause").color(Color32::from_rgb(40, 25, 5))).fill(DELAY)
+                    let dark = Color32::from_rgb(40, 25, 5);
+                    theme::icon_only(theme::icon(crate::icons::PAUSE).color(dark), "Pause").fill(DELAY).min_size(egui::vec2(34.0, 26.0))
                 } else {
-                    egui::Button::new("Pause")
+                    theme::icon_only(theme::icon(crate::icons::PAUSE), "Pause").min_size(egui::vec2(34.0, 26.0))
                 };
                 let help = if paused {
-                    format!("Executor {label} en pause : clic, P ou GO pour reprendre")
+                    format!("Pause : executor {label} en pause ; clic, P ou GO pour reprendre")
                 } else {
-                    format!("Figer l'executor {label} : fondu, attente, chenillard, effets (P)")
+                    format!("Pause : figer l'executor {label} (fondu, attente, chenillard, effets) (P)")
                 };
                 // Un écart du côté de GO : on ne fige pas la scène en visant GO.
                 let rtl = ui.layout().prefer_right_to_left();
@@ -1475,8 +1493,9 @@ pub fn main_go(ui: &mut egui::Ui, console: &mut Console, with_name: bool) -> Act
                 }
             }
             Piece::Go => {
-                let text = RichText::new("GO").family(theme::medium()).size(15.0).color(Color32::from_rgb(10, 40, 30));
-                let go = egui::Button::new(text).fill(theme::GO).min_size(egui::vec2(72.0, 26.0));
+                let dark = Color32::from_rgb(10, 40, 30);
+                let text = RichText::new("GO").family(theme::medium()).size(15.0).color(dark);
+                let go = theme::icon_button(theme::icon(crate::icons::PLAY).color(dark), text).fill(theme::GO).min_size(egui::vec2(82.0, 26.0));
                 if ui.add(go).on_hover_text(format!("GO principal : executor {label} (Espace)")).clicked() {
                     action = Some(console.press(executor));
                 }
