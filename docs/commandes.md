@@ -64,7 +64,8 @@ Un réglage commun décide comment tout éventail se répartit sur la sélection
 
 Avec 8 lyres, `Wings 2` puis `At 0 Thru 100` monte de 0 à 100 % sur les lyres 1 à 4 et
 redescend de 100 à 0 % sur les lyres 5 à 8. Les ailes vont jusqu'à 8 ; une aile sur deux est en
-miroir. Fan et Wings restent réglés jusqu'à ce qu'on les change, et ne sont pas
+miroir. Un effet lancé (`Effect 2`, ou depuis Mes effets) prend aussi la forme et les
+ailes, sauf au réglage de départ : il garde alors les siennes. Fan et Wings restent réglés jusqu'à ce qu'on les change, et ne sont pas
 enregistrés dans le show : le message d'un éventail les rappelle quand ils ne sont pas au
 réglage de départ.
 

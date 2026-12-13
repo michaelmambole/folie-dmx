@@ -1,6 +1,6 @@
-//! Éventail (Fan) et ailes (Wings) : comment une plage de valeurs ou de temps se répartit
-//! sur la sélection. Un seul réglage, partagé par `At 0 Thru 100`, `Delay 0 Thru 1` et la
-//! frise des temps.
+//! Éventail (Fan) et ailes (Wings) : comment une plage de valeurs, de temps ou de phases
+//! se répartit sur la sélection. Partagé par `At 0 Thru 100`, `Delay 0 Thru 1`, la frise
+//! des temps et les effets.
 
 /// Forme de l'éventail, dans l'ordre de sélection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,28 +64,24 @@ impl Default for Spreading {
 impl Spreading {
     /// Place de la cible `index` sur `count` dans la plage, de 0 (début) à 1 (fin).
     pub fn part(&self, index: usize, count: usize) -> f32 {
+        self.place(index, count).0
+    }
+
+    /// Place dans la plage, et longueur d'une aile. Toutes les ailes ont la même longueur,
+    /// la dernière seule peut être plus courte : elle ne parcourt alors qu'une partie de la
+    /// plage.
+    pub fn place(&self, index: usize, count: usize) -> (f32, usize) {
         if count <= 1 {
-            return 0.0;
+            return (0.0, 1);
         }
         let wings = (self.wings.clamp(1, MAX_WINGS) as usize).min(count);
-        // Blocs aussi égaux que possible : les premiers prennent le reste.
-        let (size, extra) = (count / wings, count % wings);
-        let (mut wing, mut start) = (0, 0);
-        loop {
-            let len = size + usize::from(wing < extra);
-            if index < start + len || wing + 1 == wings {
-                break;
-            }
-            start += len;
-            wing += 1;
-        }
-        let len = size + usize::from(wing < extra);
-        let local = index - start;
-        let mut t = if len > 1 { local as f32 / (len - 1) as f32 } else { 0.0 };
-        if wing % 2 == 1 && len > 1 {
-            t = 1.0 - t;
-        }
-        match self.shape {
+        let len = count.div_ceil(wings);
+        let wing = index / len;
+        // Une aile en miroir se compte depuis sa fin : une dernière aile plus courte reste
+        // le reflet exact du début de la précédente.
+        let local = if wing % 2 == 1 { ((wing + 1) * len).min(count) - 1 - index } else { index % len };
+        let t = if len > 1 { local as f32 / (len - 1) as f32 } else { 0.0 };
+        let shaped = match self.shape {
             Shape::Linear => t,
             Shape::Reverse => 1.0 - t,
             Shape::FromCenter => (t - 0.5).abs() * 2.0,
@@ -95,7 +91,8 @@ impl Spreading {
                 let position = (t * (len.max(2) - 1) as f32).round() as u64;
                 draw(self.seed, position)
             }
-        }
+        };
+        (shaped, len)
     }
 
     /// Nouveau tirage pour le hasard.
@@ -145,8 +142,10 @@ mod tests {
         assert_eq!(parts(Shape::ToCenter, 1, 5), [0.0, 0.5, 1.0, 0.5, 0.0]);
         // Deux ailes : la seconde en miroir de la première.
         assert_eq!(parts(Shape::Linear, 2, 8), [0.0, 0.33, 0.67, 1.0, 1.0, 0.67, 0.33, 0.0]);
-        // Trois ailes sur 7 : 3, 2, 2.
-        assert_eq!(parts(Shape::Linear, 3, 7), [0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0]);
+        // Trois ailes sur 7 : 3, 3, puis 1 seule.
+        assert_eq!(parts(Shape::Linear, 3, 7), [0.0, 0.5, 1.0, 1.0, 0.5, 0.0, 0.0]);
+        // Deux ailes sur 5 : la seconde, plus courte, reflète le début de la première.
+        assert_eq!(parts(Shape::Linear, 2, 5), [0.0, 0.5, 1.0, 0.5, 0.0]);
         assert_eq!(parts(Shape::Linear, 8, 3), [0.0, 0.0, 0.0], "plus d'ailes que de cibles : une par aile");
         let random = parts(Shape::Random, 2, 6);
         assert_eq!(random[..3], [random[5], random[4], random[3]], "le hasard reste symétrique entre ailes");

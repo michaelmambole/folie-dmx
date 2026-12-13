@@ -2,6 +2,8 @@
 //! un décalage de phase réparti sur les fixtures (éventail, ailes, blocs).
 
 use folie_fixture::{Attribute, Target};
+
+use crate::spreading::{MAX_WINGS, Shape, Spreading};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,6 +78,8 @@ pub struct Effect {
     /// Décalage réparti sur les fixtures, en degrés : 0 = toutes ensemble,
     /// 360 = une vague qui parcourt la sélection.
     pub spread: f32,
+    /// Forme de l'éventail (Fan) : linéaire, inversé, depuis ou vers le centre, hasard.
+    pub fan: Shape,
     /// L'éventail est reflété en miroir sur ce nombre d'ailes.
     pub wings: u32,
     /// Nombre de fixtures consécutives qui partagent la même phase.
@@ -89,21 +93,20 @@ pub struct Effect {
 }
 
 impl Effect {
-    /// Décalage de phase (0 à 1) de la n-ième cible.
+    /// Décalage de phase (0 à 1) de la n-ième cible. Sur une aile de n fixtures, l'éventail
+    /// s'arrête à (n - 1) / n de `spread` : à 360°, une vague qui boucle sans doublon.
     pub fn phase_of(&self, index: usize) -> f32 {
         let count = self.targets.len().max(1);
         let blocks = self.blocks.max(1) as usize;
-        let group = index / blocks;
-        let groups = count.div_ceil(blocks);
-        let wings = (self.wings.max(1) as usize).min(groups);
-        let per_wing = groups.div_ceil(wings);
-        let mut position = group % per_wing;
-        if (group / per_wing) % 2 == 1 {
-            position = per_wing - 1 - position; // aile en miroir
-        }
-        self.spread / 360.0 * position as f32 / per_wing as f32
+        let (group, groups) = (index / blocks, count.div_ceil(blocks));
+        let wings = self.wings.clamp(1, MAX_WINGS as u32) as u8;
+        let (t, per_wing) = Spreading { shape: self.fan, wings, seed: EFFECT_SEED }.place(group, groups);
+        self.spread / 360.0 * t * (per_wing - 1) as f32 / per_wing as f32
     }
 }
+
+/// Tirage du hasard des effets : fixe, pour qu'un effet rejoue toujours le même ordre.
+const EFFECT_SEED: u64 = 0xeff3c7;
 
 /// Rapport cyclique d'un carré : allumé la moitié du cycle.
 pub const DEFAULT_DUTY: f32 = 50.0;
@@ -124,6 +127,7 @@ pub fn templates() -> Vec<Effect> {
         rate,
         lines,
         spread,
+        fan: Shape::Linear,
         wings: 1,
         blocks: 1,
         targets: Vec::new(),
@@ -169,6 +173,9 @@ pub(crate) struct EffectEntry {
     rate: RateEntry,
     lines: Vec<LineEntry>,
     spread: f32,
+    /// Forme de l'éventail, numéro de `Fan` (1 : linéaire, omis).
+    #[serde(default = "linear_fan", skip_serializing_if = "is_linear_fan")]
+    fan: u32,
     wings: u32,
     blocks: u32,
     targets: Vec<String>,
@@ -176,6 +183,14 @@ pub(crate) struct EffectEntry {
     fade_in: f32,
     #[serde(default, skip_serializing_if = "is_zero")]
     fade_out: f32,
+}
+
+fn linear_fan() -> u32 {
+    1
+}
+
+fn is_linear_fan(fan: &u32) -> bool {
+    *fan == 1
 }
 
 fn is_zero(seconds: &f32) -> bool {
@@ -232,6 +247,7 @@ impl EffectEntry {
                 })
                 .collect(),
             spread: effect.spread,
+            fan: effect.fan.number(),
             wings: effect.wings,
             blocks: effect.blocks,
             targets: effect.targets.iter().map(Target::to_string).collect(),
@@ -276,6 +292,7 @@ impl EffectEntry {
             },
             lines,
             spread: self.spread,
+            fan: Shape::from_number(self.fan).unwrap_or_default(),
             wings: self.wings.max(1),
             blocks: self.blocks.max(1),
             targets,
@@ -309,11 +326,18 @@ mod tests {
         assert_eq!(phases(&with_targets(4, 360.0, 2, 1)), [0.0, 0.5, 0.5, 0.0]);
         // Blocs de 2 : les fixtures vont par paires.
         assert_eq!(phases(&with_targets(4, 360.0, 1, 2)), [0.0, 0.0, 0.5, 0.5]);
+        // Fan : inversé, depuis et vers le centre.
+        let fanned = |fan| Effect { fan, ..with_targets(5, 360.0, 1, 1) };
+        assert_eq!(phases(&fanned(Shape::Reverse)), [0.8, 0.6, 0.4, 0.2, 0.0]);
+        assert_eq!(phases(&fanned(Shape::FromCenter)), [0.8, 0.4, 0.0, 0.4, 0.8]);
+        assert_eq!(phases(&fanned(Shape::ToCenter)), [0.0, 0.4, 0.8, 0.4, 0.0]);
+        let random = phases(&fanned(Shape::Random));
+        assert_eq!(random, phases(&fanned(Shape::Random)), "le hasard d'un effet est toujours le même");
     }
 
     #[test]
     fn file_round_trip() {
-        let effect = with_targets(3, 180.0, 1, 1);
+        let effect = Effect { fan: Shape::ToCenter, ..with_targets(3, 180.0, 1, 1) };
         let json = serde_json::to_string(&EffectEntry::from_effect(&effect)).unwrap();
         let entry: EffectEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(entry.into_effect(|_| true), Some(effect.clone()));

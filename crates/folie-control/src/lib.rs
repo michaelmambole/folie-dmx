@@ -20,7 +20,7 @@ pub mod oops;
 pub mod osc_out;
 pub mod park;
 pub mod sounds;
-pub mod spreading;
+pub use folie_show::spreading;
 pub mod timecode;
 pub mod tracking;
 
@@ -2110,6 +2110,14 @@ mod tests {
         let delays = [1, 2, 3, 4].map(|f| (delay(f) * 100.0).round() / 100.0);
         assert_eq!(delays, [1.0, 0.33, 0.33, 1.0], "depuis le centre : le milieu part le premier");
         assert_eq!(run(&mut c, "Fan Off").message, "Éventails : linéaire");
+        // Un effet lancé prend Fan et Wings ; au réglage de départ, il garde les siens.
+        run(&mut c, "Wings 2");
+        let message = run(&mut c, "Effect 2").message;
+        assert!(message.ends_with("(linéaire, 2 ailes)"), "{message}");
+        assert_eq!((c.effects[0].fan, c.effects[0].wings), (spreading::Shape::Linear, 2));
+        run(&mut c, "Wings Off");
+        run(&mut c, "Effect 3");
+        assert_eq!(c.effects[1].wings, 1);
     }
 
     #[test]

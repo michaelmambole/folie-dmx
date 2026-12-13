@@ -461,6 +461,8 @@ fn manual_captures() {
     c.park_mouse();
     c.harness.run_steps(2);
     c.save_screen("frise-temps");
+    // La forme choisie dans la frise est le Fan commun : retour au linéaire pour la suite.
+    c.click("Linéaire");
     c.click("TEMPS");
     c.harness.key_press(egui::Key::Escape);
     c.save_top_bar("barre-du-haut");

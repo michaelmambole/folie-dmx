@@ -293,9 +293,11 @@ d'intensité, un arc-en-ciel. La fenêtre **Effets** (Cmd 7 / Ctrl 7) les rassem
   7 Scintillement.
 - **En cours dans le programmer** : chaque effet lancé, avec ses réglages :
   - **Vitesse** : en temps du tempo, ou en hertz ;
-  - **Éventail** : le décalage de phase d'une fixture à l'autre, dans l'ordre de
-    sélection ;
-  - **Ailes** et **Blocs** : répètent ou groupent l'éventail ;
+  - **Éventail** : le décalage de phase d'une fixture à l'autre, et sa forme
+    (Linéaire, Inversé, Depuis le centre, Vers le centre, Hasard), comme `Fan` ;
+  - **Ailes** et **Blocs** : répètent l'éventail en miroir ou groupent les fixtures par
+    paquets. Un effet lancé alors que `Fan` ou `Wings` sont réglés prend leur forme et
+    leurs ailes : `Wings 2` puis `Effect 2` donne un chenillard qui part des deux bords ;
   - **Fondus** d'entrée et de sortie : l'effet grandit à son lancement et s'efface à son
     arrêt au lieu de couper net ;
   - pour chaque paramètre : la forme (Sinus, Rampe montante ou descendante, Carré,

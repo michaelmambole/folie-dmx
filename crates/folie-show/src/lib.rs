@@ -10,6 +10,7 @@
 pub mod cues;
 pub mod sound;
 pub mod effects;
+pub mod spreading;
 pub mod media;
 
 use std::collections::BTreeMap;

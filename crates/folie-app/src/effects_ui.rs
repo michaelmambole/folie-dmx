@@ -415,6 +415,16 @@ fn effect_settings(ui: &mut egui::Ui, index: usize, effect: &mut Effect) -> bool
         ui.add_space(8.0);
         let label = ui.label(muted("Éventail"));
         changed |= ui.add(egui::DragValue::new(&mut effect.spread).range(0.0..=720.0).suffix("°")).labelled_by(label.id).changed();
+        let fan = effect.fan;
+        egui::ComboBox::from_id_salt(("effect-fan", index))
+            .selected_text(fan.label())
+            .show_ui(ui, |ui| {
+                for shape in folie_control::spreading::Shape::ALL {
+                    changed |= ui.selectable_value(&mut effect.fan, shape, shape.label()).changed();
+                }
+            })
+            .response
+            .on_hover_text("Forme de l'éventail (Fan) : dans quel ordre les fixtures se décalent");
         ui.add_space(8.0);
         let label = ui.label(muted("Ailes"));
         changed |= ui.add(egui::DragValue::new(&mut effect.wings).range(1..=8)).labelled_by(label.id).changed();

@@ -118,17 +118,26 @@ impl Console {
         self.launch(template.clone())
     }
 
-    /// Lance un effet (modèle ou du pool) sur la sélection, dans le programmer.
+    /// Lance un effet (modèle ou du pool) sur la sélection, dans le programmer. Fan et
+    /// Wings, s'ils ne sont pas au réglage de départ, donnent sa forme à l'éventail.
     fn launch(&mut self, mut effect: Effect) -> Result<Outcome, CommandError> {
         if self.selection.is_empty() {
             return invalid("aucune sélection");
         }
         effect.targets = self.selection.clone();
+        let spreading = self.spreading();
+        let shaped = if spreading.is_default() {
+            String::new()
+        } else {
+            effect.fan = spreading.shape;
+            effect.wings = u32::from(spreading.wings);
+            format!(" ({})", spreading.describe())
+        };
         let name = effect.name.clone();
         self.effects.push(effect);
         self.effects_changed();
         self.selection_used = true;
-        Ok(Outcome::info(format!("Effet « {name} » sur {} cible(s)", self.selection.len())))
+        Ok(Outcome::info(format!("Effet « {name} » sur {} cible(s){shaped}", self.selection.len())))
     }
 
     /// « Au pool » : l'effet du programmer, sans ses cibles, dans la première case libre.
