@@ -1,49 +1,14 @@
 //! Frise des temps du Programmer : une piste par cible de la sélection, son délai (le
-//! départ) et son fondu (la rampe). Les formes étalent les délais d'un geste ; chaque
-//! départ et chaque fin de rampe se glissent à la souris.
+//! départ) et son fondu (la rampe). Les formes (Fan) et les ailes (Wings), communes avec
+//! la ligne de commande, étalent les délais d'un geste ; chaque départ et chaque fin de
+//! rampe se glissent à la souris.
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, pos2, vec2};
+use folie_control::spreading::{MAX_WINGS, Shape};
 use folie_control::{CommandError, Console, Outcome};
 use folie_fixture::{FeatureGroup, Target};
 
 use crate::theme;
-
-/// Comment les délais s'étalent sur la sélection, dans l'ordre de sélection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    /// La première d'abord, la dernière à la fin de l'étalement.
-    Linear,
-    /// La dernière d'abord.
-    Reverse,
-    /// Le milieu d'abord, les bords à la fin.
-    FromCenter,
-    /// Au hasard (un tirage, refait à chaque clic).
-    Random,
-}
-
-impl Shape {
-    const ALL: [Shape; 4] = [Shape::Linear, Shape::Reverse, Shape::FromCenter, Shape::Random];
-
-    fn label(self) -> &'static str {
-        match self {
-            Shape::Linear => "Linéaire",
-            Shape::Reverse => "Inversé",
-            Shape::FromCenter => "Depuis le centre",
-            Shape::Random => "Hasard",
-        }
-    }
-
-    /// Part de l'étalement, de 0 à 1, pour la cible `index` sur `count`.
-    fn part(self, index: usize, count: usize, draws: &[f32]) -> f32 {
-        let t = if count > 1 { index as f32 / (count - 1) as f32 } else { 0.0 };
-        match self {
-            Shape::Linear => t,
-            Shape::Reverse => 1.0 - t,
-            Shape::FromCenter => (t - 0.5).abs() * 2.0,
-            Shape::Random => draws.get(index).copied().unwrap_or(t),
-        }
-    }
-}
 
 /// Hauteur d'une piste.
 const ROW: f32 = 22.0;
@@ -52,31 +17,24 @@ const NAMES: f32 = 150.0;
 
 pub struct TimingView {
     open: bool,
-    shape: Shape,
     /// Étalement des délais, en secondes.
     spread: f32,
     /// Fondu donné à toutes les pistes, en secondes.
     fade: f32,
     /// Famille visée ; `None` : tous les paramètres.
     family: Option<FeatureGroup>,
-    /// Tirage du hasard, une valeur de 0 à 1 par piste.
-    draws: Vec<f32>,
     /// Durée affichée par la frise : figée pendant un glissé.
     scale: f32,
-    seed: u64,
 }
 
 impl Default for TimingView {
     fn default() -> Self {
         Self {
             open: false,
-            shape: Shape::Linear,
             spread: 1.0,
             fade: 1.0,
             family: Some(FeatureGroup::Dimmer),
-            draws: Vec::new(),
             scale: 4.0,
-            seed: 0x5eed_f011e,
         }
     }
 }
@@ -101,7 +59,6 @@ impl TimingView {
             self.family = families.first().copied();
         }
         let targets: Vec<Target> = console.selection().to_vec();
-        let count = targets.len();
 
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -118,18 +75,30 @@ impl TimingView {
                 .response
                 .labelled_by(label.id);
             ui.add_space(12.0);
+            let spreading = console.spreading();
             for shape in Shape::ALL {
                 let help = match shape {
-                    Shape::Linear => "Délais étalés dans l'ordre de sélection",
-                    Shape::Reverse => "La dernière sélectionnée part la première",
-                    Shape::FromCenter => "Le milieu de la sélection part le premier, les bords à la fin",
-                    Shape::Random => "Un ordre au hasard (nouveau tirage à chaque clic)",
+                    Shape::Linear => "Délais étalés dans l'ordre de sélection (Fan 1)",
+                    Shape::Reverse => "La dernière sélectionnée part la première (Fan 2)",
+                    Shape::FromCenter => "Le milieu de la sélection part le premier, les bords à la fin (Fan 3)",
+                    Shape::ToCenter => "Les bords partent les premiers, le milieu à la fin (Fan 4)",
+                    Shape::Random => "Un ordre au hasard, nouveau tirage à chaque clic (Fan 5)",
                 };
-                if ui.selectable_label(self.shape == shape, shape.label()).on_hover_text(help).clicked() {
-                    self.shape = shape;
-                    if shape == Shape::Random {
-                        self.draw(count);
-                    }
+                if ui.selectable_label(spreading.shape == shape, shape.label()).on_hover_text(help).clicked() {
+                    action = Some(Ok(console.set_spreading(shape, spreading.wings)));
+                    self.apply_delays(console, &targets);
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let spreading = console.spreading();
+            let label = ui.label(RichText::new("Ailes").color(theme::MUTED));
+            let help = "La sélection coupée en ailes qui rejouent la forme, une sur deux en miroir (Wings 2) ; vaut aussi pour At 0 Thru 100";
+            for wings in 1..=MAX_WINGS.min(4) {
+                let text = if wings == 1 { "Aucune".to_string() } else { wings.to_string() };
+                let response = ui.selectable_label(spreading.wings == wings, text).labelled_by(label.id).on_hover_text(help);
+                if response.clicked() {
+                    action = Some(Ok(console.set_spreading(spreading.shape, wings)));
                     self.apply_delays(console, &targets);
                 }
             }
@@ -177,24 +146,11 @@ impl TimingView {
         action
     }
 
-    /// Nouveau tirage pour le hasard (générateur simple, sans dépendance).
-    fn draw(&mut self, count: usize) {
-        self.draws = (0..count)
-            .map(|_| {
-                self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                ((self.seed >> 33) as f32) / (1u64 << 31) as f32
-            })
-            .collect();
-    }
-
     /// Forme ou étalement changés : les délais sont refaits, et le fondu des réglettes
     /// donné à toutes les pistes (ce que montrent les réglettes est ce qui est appliqué).
     fn apply_delays(&mut self, console: &mut Console, targets: &[Target]) {
-        if self.shape == Shape::Random && self.draws.len() != targets.len() {
-            self.draw(targets.len());
-        }
         for (index, target) in targets.iter().enumerate() {
-            let delay = self.shape.part(index, targets.len(), &self.draws) * self.spread;
+            let delay = console.spread_part(index, targets.len()) * self.spread;
             console.set_times_of(*target, self.family, Some(self.fade), Some(delay));
         }
     }

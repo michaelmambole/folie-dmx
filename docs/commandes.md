@@ -46,6 +46,28 @@ puis `Fixture 2` repart de zéro.
 
 L'éventail suit l'ordre de sélection : `Fixture 6 Thru 1 At 0 Thru 100` le retourne.
 
+### Fan et Wings : la forme des éventails
+
+Un réglage commun décide comment tout éventail se répartit sur la sélection : les valeurs
+(`At 0 Thru 100`), les temps (`Delay 0 Thru 1`) et la frise des temps du Programmer.
+
+| Commande | Effet |
+|---|---|
+| `Fan 1` | linéaire : de la première fixture sélectionnée à la dernière (réglage de départ) |
+| `Fan 2` | inversé : de la dernière à la première |
+| `Fan 3` | depuis le centre : le milieu au début de la plage, les bords à la fin |
+| `Fan 4` | vers le centre : les bords au début, le milieu à la fin |
+| `Fan 5` | au hasard (nouveau tirage à chaque `Fan 5`) |
+| `Fan Off` | revient au linéaire |
+| `Wings 2` | coupe la sélection en 2 ailes, la seconde en miroir de la première |
+| `Wings Off` | une seule aile |
+
+Avec 8 lyres, `Wings 2` puis `At 0 Thru 100` monte de 0 à 100 % sur les lyres 1 à 4 et
+redescend de 100 à 0 % sur les lyres 5 à 8. Les ailes vont jusqu'à 8 ; une aile sur deux est en
+miroir. Fan et Wings restent réglés jusqu'à ce qu'on les change, et ne sont pas
+enregistrés dans le show : le message d'un éventail les rappelle quand ils ne sont pas au
+réglage de départ.
+
 Un preset s'applique aussi aux fixtures qui n'y sont pas : elles prennent les valeurs d'un
 appareil du même type enregistré dans le preset, à défaut celles du même attribut
 (dimmer, pan, tilt, mélange de couleurs, zoom…) sur n'importe quel appareil du preset.
@@ -398,6 +420,8 @@ les autres partent en Art-Net.
 | Effect | `eff` |
 | Macro | `m` |
 | Delete | `de`, `del` |
+| Fade | `fa` |
+| Wait | `w` |
 
 Les autres mots s'abrègent par leur début, tant qu'un seul mot commence ainsi :
 `stor`, `lab`, `mac`, `up`, `prog`. Un début ambigu est refusé avec la liste des possibilités :

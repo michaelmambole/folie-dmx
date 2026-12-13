@@ -20,6 +20,7 @@ pub mod oops;
 pub mod osc_out;
 pub mod park;
 pub mod sounds;
+pub mod spreading;
 pub mod timecode;
 pub mod tracking;
 
@@ -249,6 +250,8 @@ pub struct Console {
     /// dans la cue au Store.
     param_times: HashMap<ParamKey, ParamTiming>,
     prog_time: ProgTime,
+    /// Fan et Wings : répartition des éventails de valeurs et de temps.
+    spreading: spreading::Spreading,
     /// Blind : le programmer en cours est le programmer blind, qui ne sort pas ;
     /// le moteur garde le programmer live, et `stash` le tient pour la console.
     blind: bool,
@@ -294,6 +297,7 @@ impl Console {
             loaded_cue: None,
             param_times: HashMap::new(),
             prog_time: ProgTime::default(),
+            spreading: spreading::Spreading::default(),
             blind: false,
             stash: ProgrammerState::default(),
             taps: effects::TapTempo::default(),
@@ -424,6 +428,25 @@ impl Console {
         let count = replays.len();
         self.engine.send(EngineCommand::ReplayAttributes(replays));
         Ok(Outcome::info(format!("Essai des temps : {} rejouée{}", plural(count, "valeur"), if count > 1 { "s" } else { "" })))
+    }
+
+    pub fn spreading(&self) -> spreading::Spreading {
+        self.spreading
+    }
+
+    /// Règle la forme et les ailes des éventails ; le Hasard refait un tirage.
+    pub fn set_spreading(&mut self, shape: spreading::Shape, wings: u8) -> Outcome {
+        self.spreading.shape = shape;
+        self.spreading.wings = wings.clamp(1, spreading::MAX_WINGS);
+        if shape == spreading::Shape::Random {
+            self.spreading.reroll();
+        }
+        Outcome::info(format!("Éventails : {}", self.spreading.describe()))
+    }
+
+    /// Place de la cible `index` sur `count` dans un éventail, selon Fan et Wings.
+    pub fn spread_part(&self, index: usize, count: usize) -> f32 {
+        self.spreading.part(index, count)
     }
 
     /// Temps joué en direct pour un paramètre : rien hors Prog Time.
@@ -788,6 +811,11 @@ impl Console {
                 }
                 Ok(Outcome::info(message))
             }
+            Command::Fan(number) => {
+                let shape = spreading::Shape::from_number(number).unwrap_or_default();
+                Ok(self.set_spreading(shape, self.spreading.wings))
+            }
+            Command::Wings(wings) => Ok(self.set_spreading(self.spreading.shape, wings)),
             Command::ProgTime { on, fade, delay } => {
                 let current = self.prog_time;
                 Ok(self.set_prog_time(ProgTime {
@@ -991,12 +1019,13 @@ impl Console {
                 .collect();
             touched += usize::from(!parameters.is_empty());
             for parameter in parameters {
+                let t = self.spreading.part(index, count);
                 let timing = self.param_times.entry(ParamKey { fixture: target.fixture, parameter }).or_default();
                 if let Some(fade) = fade {
-                    timing.fade = Some(fade.spread(index, count));
+                    timing.fade = Some(fade.at(t));
                 }
                 if let Some(delay) = delay {
-                    timing.delay = Some(delay.spread(index, count));
+                    timing.delay = Some(delay.at(t));
                 }
             }
         }
@@ -1011,6 +1040,8 @@ impl Console {
             parts.push(format!("délai {}", delay.describe()));
         }
         let live = if self.prog_time.on { "" } else { " (enregistrés avec la cue ; Prog Time pour les jouer en direct)" };
+        let spread = fade.or(delay).is_some_and(|t| t.to.is_some()) && !self.spreading.is_default();
+        let live = if spread { format!(" — {}{live}", self.spreading.describe()) } else { live.to_string() };
         Ok(format!("Temps sur {} : {}{live}", plural(touched, "cible"), parts.join(", ")))
     }
 
@@ -1043,7 +1074,7 @@ impl Console {
                         let current = self.programmer.get(&key).copied().or_else(|| self.live_value(key)).unwrap_or(0);
                         (current as f32 / full * 100.0 + delta).clamp(0.0, 100.0)
                     }
-                    _ => value.spread(index, touched).unwrap_or(0.0),
+                    _ => value.at(self.spreading.part(index, touched)).unwrap_or(0.0),
                 };
                 self.send_value(target, parameter, (percent / 100.0 * full).round() as u16);
             }
@@ -1058,7 +1089,12 @@ impl Console {
             Value::Relative(d) if d >= 0.0 => format!("+ {d} %"),
             Value::Relative(d) => format!("- {} %", -d),
             Value::Fan { from, to, back: None } => format!("en éventail de {from} à {to} %"),
-            Value::Fan { from, to, back: Some(back) } => format!("en éventail {from} → {to} → {back} %"),
+            Value::Fan { from, to, back: Some(back) } => format!("en éventail de {from} à {to} puis {back} %"),
+        };
+        let what = if matches!(value, Value::Fan { .. }) && !self.spreading.is_default() {
+            format!("{what} ({})", self.spreading.describe())
+        } else {
+            what
         };
         Ok(format!("{label} {what} sur {}", plural(touched, "cible")))
     }
@@ -2053,6 +2089,27 @@ mod tests {
         assert_eq!(run(&mut c, "ProgTime").message, "Prog Time éteint : le programmer change tout de suite");
         run(&mut c, "Fixture 1 At 50");
         assert_eq!(dmx(&c, 2), 128, "hors Prog Time, tout de suite");
+    }
+
+    /// Fan et Wings changent la répartition des éventails de valeurs et de temps.
+    #[test]
+    fn fan_and_wings_shape_value_and_time_spreads() {
+        let mut c = console();
+        let dimmers = |c: &Console| [1u16, 2, 3, 4].map(|f| dmx(c, 2 + 14 * (f - 1)));
+        assert_eq!(run(&mut c, "Wings 2").message, "Éventails : linéaire, 2 ailes");
+        let message = run(&mut c, "Fixture 1 Thru 4 At 0 Thru 100").message;
+        assert_eq!(message, "Dimmer en éventail de 0 à 100 % (linéaire, 2 ailes) sur 4 cibles");
+        assert_eq!(dimmers(&c), [0, 255, 255, 0], "deux ailes en miroir");
+        run(&mut c, "Wings Off");
+        run(&mut c, "Fan 4");
+        run(&mut c, "At 0 Thru 90");
+        assert_eq!(dimmers(&c), [0, 153, 153, 0], "vers le centre : le milieu au bout de la plage");
+        run(&mut c, "Fan 3");
+        run(&mut c, "At 100 Delay 0 Thru 1");
+        let delay = |f| c.programmer_times()[&ParamKey { fixture: FixtureId(f), parameter: 1 }].delay.unwrap();
+        let delays = [1, 2, 3, 4].map(|f| (delay(f) * 100.0).round() / 100.0);
+        assert_eq!(delays, [1.0, 0.33, 0.33, 1.0], "depuis le centre : le milieu part le premier");
+        assert_eq!(run(&mut c, "Fan Off").message, "Éventails : linéaire");
     }
 
     #[test]

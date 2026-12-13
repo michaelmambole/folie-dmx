@@ -22,6 +22,7 @@
 //! Oops   Highlight   Highlight Off   Next   Previous   All
 //! Pause   Pause Executor 3   Fixture 5 Park   Unpark   Unpark All   Speed 2 At 96
 //! Fixture 1 Thru 6 At 100 Delay 0 Thru 1   At 50 Fade 3   ProgTime   ProgTime 2   ProgTime Off
+//! Fan 3   Fan Off   Wings 2   Wings Off
 //! ```
 //!
 //! Les mots-clés sont insensibles à la casse et s'abrègent tant qu'il n'y a
@@ -86,13 +87,16 @@ pub enum Keyword {
     Speed,
     Delay,
     ProgTime,
+    Fan,
+    Wings,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
 /// « fi », « p » et « b » restent Fixture, Preset et Back malgré Fix, Page et Block ;
 /// « gr » reste Group malgré GrandMaster, qui s'abrège « gm » ; « pa » reste Page malgré
-/// Pause et Park ; « de » et « del » restent Delete malgré Delay.
-pub(crate) const ALIASES: [(&str, Keyword); 14] = [
+/// Pause et Park ; « de » et « del » restent Delete malgré Delay ; « fa » reste Fade malgré
+/// Fan, « w » Wait malgré Wings.
+pub(crate) const ALIASES: [(&str, Keyword); 16] = [
     ("m", Keyword::Macro),
     ("g", Keyword::Group),
     ("gr", Keyword::Group),
@@ -107,9 +111,11 @@ pub(crate) const ALIASES: [(&str, Keyword); 14] = [
     ("o", Keyword::Off),
     ("de", Keyword::Delete),
     ("del", Keyword::Delete),
+    ("fa", Keyword::Fade),
+    ("w", Keyword::Wait),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 49] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 51] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -159,6 +165,8 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 49] = [
     ("speed", Keyword::Speed),
     ("delay", Keyword::Delay),
     ("progtime", Keyword::ProgTime),
+    ("fan", Keyword::Fan),
+    ("wings", Keyword::Wings),
 ];
 
 impl Keyword {
@@ -213,6 +221,8 @@ impl Keyword {
             Self::Speed => "Speed",
             Self::Delay => "Delay",
             Self::ProgTime => "ProgTime",
+            Self::Fan => "Fan",
+            Self::Wings => "Wings",
         }
     }
 
@@ -314,15 +324,19 @@ pub enum Value {
 }
 
 impl Value {
-    /// Valeur de la cible `index` sur `count` pour un éventail ; la valeur elle-même sinon.
+    /// Valeur de la cible `index` sur `count` pour un éventail linéaire ; la valeur elle-même sinon.
     pub fn spread(&self, index: usize, count: usize) -> Option<f32> {
+        self.at(if count > 1 { index as f32 / (count - 1) as f32 } else { 0.0 })
+    }
+
+    /// Valeur à la place `t` (0 à 1) de l'éventail ; la valeur elle-même sinon.
+    pub fn at(&self, t: f32) -> Option<f32> {
         let Value::Fan { from, to, back } = *self else {
             return match *self {
                 Value::Percent(p) => Some(p),
                 _ => None,
             };
         };
-        let t = if count > 1 { index as f32 / (count - 1) as f32 } else { 0.0 };
         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
         Some(match back {
             None => lerp(from, to, t),
@@ -342,11 +356,11 @@ pub struct Time {
 }
 
 impl Time {
-    /// Temps de la cible `index` sur `count`.
-    pub fn spread(&self, index: usize, count: usize) -> f32 {
+    /// Temps à la place `t` (0 à 1) de l'éventail.
+    pub fn at(&self, t: f32) -> f32 {
         match self.to {
             None => self.from,
-            Some(to) => Value::Fan { from: self.from, to, back: self.back }.spread(index, count).unwrap_or(self.from),
+            Some(to) => Value::Fan { from: self.from, to, back: self.back }.at(t).unwrap_or(self.from),
         }
     }
 
@@ -355,7 +369,7 @@ impl Time {
         match (self.to, self.back) {
             (None, _) => s(self.from),
             (Some(to), None) => format!("de {} à {}", self.from, s(to)),
-            (Some(to), Some(back)) => format!("{} → {} → {}", self.from, to, s(back)),
+            (Some(to), Some(back)) => format!("de {} à {} puis {}", self.from, to, s(back)),
         }
     }
 }
@@ -479,6 +493,11 @@ pub enum Command {
     /// `ProgTime` bascule, `ProgTime Off` l'éteint, `ProgTime 2` l'allume avec un fondu de
     /// 2 s (`ProgTime 2 Delay 1` : et un délai).
     ProgTime { on: Option<bool>, fade: Option<f32>, delay: Option<f32> },
+    /// `Fan 3` : forme des éventails (1 Linéaire, 2 Inversé, 3 Depuis le centre, 4 Vers le
+    /// centre, 5 Hasard) ; `Fan Off` revient au linéaire.
+    Fan(u32),
+    /// `Wings 2` : la sélection coupée en 2 ailes, en miroir ; `Wings Off` : une seule.
+    Wings(u8),
 }
 
 struct Parser {
@@ -784,6 +803,31 @@ impl Parser {
             Some(Token::Keyword(Keyword::Effect)) => {
                 self.position += 1;
                 Command::ApplyEffect(self.integer("numéro d'effet")?)
+            }
+            Some(Token::Keyword(Keyword::Fan)) => {
+                self.position += 1;
+                if self.eat(Keyword::Off) {
+                    Command::Fan(1)
+                } else {
+                    let number = self.integer("forme d'éventail (1 à 5)")?;
+                    if crate::spreading::Shape::from_number(number).is_none() {
+                        return Err(SyntaxError(format!("forme d'éventail invalide : {number} (1 à 5)")));
+                    }
+                    Command::Fan(number)
+                }
+            }
+            Some(Token::Keyword(Keyword::Wings)) => {
+                self.position += 1;
+                if self.eat(Keyword::Off) {
+                    Command::Wings(1)
+                } else {
+                    let max = crate::spreading::MAX_WINGS;
+                    let wings = self.integer("nombre d'ailes")?;
+                    if !(1..=max as u32).contains(&wings) {
+                        return Err(SyntaxError(format!("nombre d'ailes invalide : {wings} (1 à {max})")));
+                    }
+                    Command::Wings(wings as u8)
+                }
             }
             Some(Token::Keyword(Keyword::ProgTime)) => {
                 self.position += 1;
@@ -1254,6 +1298,14 @@ mod tests {
         assert_eq!(parse("ProgTime"), Ok(Command::ProgTime { on: None, fade: None, delay: None }));
         assert_eq!(parse("ProgTime Off"), Ok(Command::ProgTime { on: Some(false), fade: None, delay: None }));
         assert_eq!(parse("prog 2 delay 1"), Ok(Command::ProgTime { on: Some(true), fade: Some(2.0), delay: Some(1.0) }));
+        assert_eq!(parse("Fan 3"), Ok(Command::Fan(3)));
+        assert_eq!(parse("Fan Off"), Ok(Command::Fan(1)));
+        assert!(parse("Fan 6").is_err());
+        assert_eq!(parse("Wings 2"), Ok(Command::Wings(2)));
+        assert_eq!(parse("wi off"), Ok(Command::Wings(1)));
+        assert!(parse("Wings 9").is_err());
+        assert!(matches!(parse("fa 2"), Ok(Command::Select { fade: Some(_), .. })), "fa reste Fade");
+        assert_eq!(parse("w 2"), Ok(Command::Wait(2.0)), "w reste Wait");
         assert!(parse("Tempo 0").is_err());
         assert!(parse("e 1").unwrap_err().0.contains("ambigu"), "Effect ou Executor");
     }

@@ -76,6 +76,22 @@ sélection, dans l'ordre où on l'a faite : un dégradé de dimmer, des lyres qu
 milieu de la sélection à 100 % et les bords à 0 %. Pour l'inverser, sélectionnez dans
 l'autre sens : `Fixture 6 Thru 1`.
 
+**Fan et Wings** (comme sur grandMA2) changent la forme de tous les éventails, valeurs et
+temps :
+
+| Commande | Effet |
+|---|---|
+| `Fan 2` | inversé |
+| `Fan 3` | depuis le centre : le milieu au début de la plage |
+| `Fan 4` | vers le centre : les bords au début, le milieu à la fin |
+| `Fan 5` | au hasard |
+| `Fan Off` ou `Fan 1` | linéaire, le réglage de départ |
+| `Wings 2` | deux ailes en miroir : avec 8 lyres, `At 0 Thru 100` monte de 1 à 4 et redescend de 5 à 8 |
+| `Wings Off` | une seule aile |
+
+Ils restent réglés jusqu'à ce qu'on les change (Folie redémarre en linéaire, sans ailes) ;
+le message d'un éventail les rappelle.
+
 Une sélection tapée complète la précédente, sauf après une valeur : `Fixture 1 At 50` puis
 `Fixture 2` repart de zéro.
 
@@ -124,8 +140,11 @@ valeur atteinte.
 
 - **Pour** : la famille visée (Dimmer, Position, Couleur…) ou tous les paramètres. Pour le
   Dimmer, l'intensité seule : un shutter en fondu passerait par ses strobes.
-- **Linéaire**, **Inversé**, **Depuis le centre**, **Hasard** : l'ordre des départs.
-  Hasard refait un tirage à chaque clic.
+- **Linéaire**, **Inversé**, **Depuis le centre**, **Vers le centre**, **Hasard** :
+  l'ordre des départs. Hasard refait un tirage à chaque clic.
+- **Ailes** : coupe la sélection en 2, 3 ou 4 blocs qui rejouent la forme, un sur deux en
+  miroir. Forme et ailes sont les mêmes que `Fan` et `Wings` en ligne de commande (voir
+  plus bas) : elles valent aussi pour les éventails de valeurs.
 - **Étalement** : l'écart entre la première fixture qui part et la dernière ; **Fondu** :
   celui de toutes les pistes.
 - Chaque **départ** et chaque **fin de rampe** se glisse à la souris, piste par piste.

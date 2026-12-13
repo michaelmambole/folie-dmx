@@ -1500,6 +1500,19 @@ mod tests {
         harness.get_by_label("Depuis le centre").click();
         harness.run_steps(2);
         assert_eq!(delays(&harness), [Some(1.0), Some(0.0), Some(1.0)]);
+        harness.get_by_label("Vers le centre").click();
+        harness.run_steps(2);
+        assert_eq!(delays(&harness), [Some(0.0), Some(1.0), Some(0.0)]);
+        assert_eq!(harness.state().console.spreading().shape, folie_control::spreading::Shape::ToCenter, "la frise règle le Fan commun");
+        // Wings tapé en ligne de commande : la frise le montre et l'applique.
+        command(&mut harness, "Wings 2");
+        harness.key_press(egui::Key::Escape);
+        harness.get_by_label("Aucune");
+        harness.get_by_label("Linéaire").click();
+        harness.run_steps(2);
+        assert_eq!(delays(&harness), [Some(0.0), Some(1.0), Some(0.0)], "2 ailes sur 3 : 0 → 1, puis la troisième seule");
+        command(&mut harness, "Wings Off");
+        harness.key_press(egui::Key::Escape);
         harness.get_by_label("Linéaire").click();
         harness.run_steps(2);
         assert_eq!(delays(&harness), [Some(0.0), Some(0.5), Some(1.0)]);
