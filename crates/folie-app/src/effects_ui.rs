@@ -156,6 +156,14 @@ fn template_tile(ui: &mut egui::Ui, number: u32, template: &Effect) -> egui::Res
     let wave = egui::Rect::from_min_size(egui::pos2(inner.right() - 46.0, inner.bottom() - 12.0), vec2(46.0, 12.0));
     if let Some(line) = template.lines.first() {
         paint_wave(&painter, wave, line.waveform, line.duty, theme::EFFECT);
+    } else if template.curve {
+        let center = wave.center() + vec2(14.0, 0.0);
+        painter.circle_stroke(center, wave.height() / 2.0 + 1.0, egui::Stroke::new(1.5, theme::EFFECT));
+        for i in 0..4 {
+            let angle = std::f32::consts::FRAC_PI_2 * i as f32;
+            let point = center + vec2(angle.cos(), angle.sin()) * (wave.height() / 2.0 + 1.0);
+            painter.circle_filled(point, 1.8, theme::EFFECT);
+        }
     } else if !template.steps.is_empty() {
         paint_steps(&painter, wave, template.steps.len(), template.transition, theme::EFFECT);
     }
@@ -367,22 +375,25 @@ fn effect_card(ui: &mut egui::Ui, index: usize, effect: &mut Effect, presets: &[
     CardActions { changed, stop, to_pool, capture }
 }
 
-/// Rangée des pas d'un effet : un par case, à retirer d'un clic ; ajout d'un preset ou des
-/// valeurs du programmer ; transition. Renvoie (changé, ajouter un pas du programmer).
+/// Rangée des pas d'un effet : un par case, avec son menu (avancer, reculer, retirer) ;
+/// ajout d'un preset ou des valeurs du programmer ; transition et arrondi. Renvoie
+/// (changé, ajouter un pas du programmer).
 fn steps_row(ui: &mut egui::Ui, effect: &mut Effect, presets: &[(FeatureGroup, u32, String)]) -> (bool, bool) {
     let mut changed = false;
     let mut capture = false;
     let mut remove = None;
+    let mut swap = None;
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         let label = ui.label(RichText::new("Pas").color(theme::MUTED));
         let help = "Comme les phasers de grandMA3 : l'effet passe d'un pas à l'autre sur un cycle, chaque fixture décalée selon l'éventail";
         label.on_hover_text(help);
+        let count = effect.steps.len();
         for (step_index, step) in effect.steps.iter().enumerate() {
             let text = format!("{} {}", step_index + 1, step_label(step, presets));
-            let button = egui::Button::new(RichText::new(format!("{text}  ×")).size(12.5))
+            let button = egui::Button::new(RichText::new(text).size(12.5))
                 .stroke(egui::Stroke::new(1.0, theme::EFFECT.gamma_multiply(0.6)));
-            let response = ui.add(button).on_hover_text(format!("Retirer le pas {}", step_index + 1));
+            let response = ui.add(button).on_hover_text("Clic : avancer, reculer ou retirer ce pas");
             if let Step::Values(values) = step
                 && let Some(color) = step_color(values)
             {
@@ -390,9 +401,18 @@ fn steps_row(ui: &mut egui::Ui, effect: &mut Effect, presets: &[(FeatureGroup, u
                 let swatch = egui::Rect::from_min_size(egui::pos2(r.left() + 4.0, r.bottom() - 5.0), vec2(r.width() - 8.0, 3.0));
                 ui.painter().rect_filled(swatch, 1.0, color);
             }
-            if response.clicked() {
-                remove = Some(step_index);
-            }
+            egui::Popup::menu(&response).show(|ui| {
+                theme::menu_fields(ui);
+                if step_index > 0 && ui.button("Avancer").clicked() {
+                    swap = Some((step_index, step_index - 1));
+                }
+                if step_index + 1 < count && ui.button("Reculer").clicked() {
+                    swap = Some((step_index, step_index + 1));
+                }
+                if ui.button("Retirer le pas").clicked() {
+                    remove = Some(step_index);
+                }
+            });
         }
         ui.menu_button("+ Preset", |ui| {
             theme::menu_fields(ui);
@@ -428,6 +448,10 @@ fn steps_row(ui: &mut egui::Ui, effect: &mut Effect, presets: &[(FeatureGroup, u
                 .labelled_by(label.id)
                 .on_hover_text("Part de chaque pas passée à glisser depuis le précédent : 0 saute, 100 ne s'arrête jamais")
                 .changed();
+            changed |= ui
+                .checkbox(&mut effect.curve, "Arrondi")
+                .on_hover_text("Une courbe passe par les pas au lieu d'aller droit de l'un à l'autre : quatre positions en carré tracent un cercle")
+                .changed();
         }
         if effect.steps.len() == 1 {
             ui.label(RichText::new("Encore un pas pour que l'effet joue").size(11.5).color(theme::MUTED));
@@ -435,6 +459,10 @@ fn steps_row(ui: &mut egui::Ui, effect: &mut Effect, presets: &[(FeatureGroup, u
     });
     if let Some(step_index) = remove {
         effect.steps.remove(step_index);
+        changed = true;
+    }
+    if let Some((a, b)) = swap {
+        effect.steps.swap(a, b);
         changed = true;
     }
     (changed, capture)

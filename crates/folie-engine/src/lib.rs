@@ -1372,6 +1372,7 @@ mod tests {
                 params: vec![(pan, 0.0)],
                 steps: Vec::new(),
                 transition: 0.0,
+                curve: false,
             }],
             fade_in: 0.0,
             fade_out: 0.0,

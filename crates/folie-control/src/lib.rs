@@ -816,6 +816,7 @@ impl Console {
                 Ok(self.set_spreading(shape, self.spreading.wings))
             }
             Command::Wings(wings) => Ok(self.set_spreading(self.spreading.shape, wings)),
+            Command::Step(step) => self.step_command(step),
             Command::ProgTime { on, fade, delay } => {
                 let current = self.prog_time;
                 Ok(self.set_prog_time(ProgTime {
@@ -1813,7 +1814,7 @@ mod tests {
         assert!(run(&mut c, "Tempo 98").show_changed);
         assert_eq!(c.show.tempo, 98.0);
         assert_eq!(settled(&c).tempo, 98.0);
-        assert!(c.execute("Effect 9").unwrap_err().to_string().contains("n'existe pas"));
+        assert!(c.execute("Effect 10").unwrap_err().to_string().contains("n'existe pas"));
         assert_eq!(c.execute("Effect 1").unwrap_err().to_string(), "aucune sélection");
     }
 
@@ -2114,6 +2115,32 @@ mod tests {
         let played = crate::effects::instance(&c.programmer_effects()[0], 1, &c.show.patch, &c.show.presets);
         let first = played.lines.last().unwrap().steps[0][0].unwrap_or(0);
         assert!(first > thirty + 1000, "le pas suit le preset modifié ({first})");
+    }
+
+    /// `Step` remplit le dernier effet du programmer, pas après pas.
+    #[test]
+    fn step_commands_build_a_path() {
+        let mut c = console();
+        assert!(c.execute("Step").is_err(), "aucun effet");
+        run(&mut c, "Fixture 1 Thru 2");
+        assert_eq!(run(&mut c, "Effect 9").message, "Effet « Parcours » sur 2 cible(s)");
+        run(&mut c, "At 10");
+        assert_eq!(run(&mut c, "Step").message, "Pas 1 de « Parcours » : les valeurs du programmer");
+        run(&mut c, "At 90");
+        run(&mut c, "Step");
+        let steps = &c.programmer_effects()[0].steps;
+        let dimmer = |i: usize| match &steps[i] {
+            folie_show::Step::Values(v) => v.iter().find(|(a, _)| *a == Attribute::Dimmer).map(|(_, v)| v.round()),
+            _ => None,
+        };
+        assert_eq!((dimmer(0), dimmer(1)), (Some(10.0), Some(90.0)));
+        assert!(c.programmer_effects()[0].curve, "Parcours glisse en courbe");
+        assert!(c.execute("Step Preset 4.9").is_err(), "preset absent");
+        assert!(c.execute("Step Delete 3").is_err());
+        assert_eq!(run(&mut c, "Step Transition 40").message, "« Parcours » : transition 40 %");
+        assert_eq!(run(&mut c, "Step Delete 1").message, "Pas 1 retiré de « Parcours »");
+        assert_eq!(run(&mut c, "Step Off").message, "« Parcours » : plus aucun pas");
+        assert!(c.programmer_effects()[0].steps.is_empty());
     }
 
     /// Fan et Wings changent la répartition des éventails de valeurs et de temps.

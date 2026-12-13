@@ -23,6 +23,7 @@
 //! Pause   Pause Executor 3   Fixture 5 Park   Unpark   Unpark All   Speed 2 At 96
 //! Fixture 1 Thru 6 At 100 Delay 0 Thru 1   At 50 Fade 3   ProgTime   ProgTime 2   ProgTime Off
 //! Fan 3   Fan Off   Wings 2   Wings Off
+//! Step   Step Preset 4.1   Step Delete 2   Step Transition 50   Step Off
 //! ```
 //!
 //! Les mots-clés sont insensibles à la casse et s'abrègent tant qu'il n'y a
@@ -89,14 +90,17 @@ pub enum Keyword {
     ProgTime,
     Fan,
     Wings,
+    Step,
+    Transition,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
 /// « fi », « p » et « b » restent Fixture, Preset et Back malgré Fix, Page et Block ;
 /// « gr » reste Group malgré GrandMaster, qui s'abrège « gm » ; « pa » reste Page malgré
 /// Pause et Park ; « de » et « del » restent Delete malgré Delay ; « fa » reste Fade malgré
-/// Fan, « w » Wait malgré Wings.
-pub(crate) const ALIASES: [(&str, Keyword); 16] = [
+/// Fan, « w » Wait malgré Wings ; « st » reste Store malgré Step, « tr » Tracking malgré
+/// Transition.
+pub(crate) const ALIASES: [(&str, Keyword); 18] = [
     ("m", Keyword::Macro),
     ("g", Keyword::Group),
     ("gr", Keyword::Group),
@@ -113,9 +117,11 @@ pub(crate) const ALIASES: [(&str, Keyword); 16] = [
     ("del", Keyword::Delete),
     ("fa", Keyword::Fade),
     ("w", Keyword::Wait),
+    ("st", Keyword::Store),
+    ("tr", Keyword::Tracking),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 51] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 53] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -167,6 +173,8 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 51] = [
     ("progtime", Keyword::ProgTime),
     ("fan", Keyword::Fan),
     ("wings", Keyword::Wings),
+    ("step", Keyword::Step),
+    ("transition", Keyword::Transition),
 ];
 
 impl Keyword {
@@ -223,6 +231,8 @@ impl Keyword {
             Self::ProgTime => "ProgTime",
             Self::Fan => "Fan",
             Self::Wings => "Wings",
+            Self::Step => "Step",
+            Self::Transition => "Transition",
         }
     }
 
@@ -498,6 +508,23 @@ pub enum Command {
     Fan(u32),
     /// `Wings 2` : la sélection coupée en 2 ailes, en miroir ; `Wings Off` : une seule.
     Wings(u8),
+    /// Les pas du dernier effet lancé dans le programmer.
+    Step(StepCommand),
+}
+
+/// `Step …` : agit sur les pas du dernier effet du programmer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StepCommand {
+    /// `Step` : un pas de plus, fait des valeurs du programmer.
+    Programmer,
+    /// `Step Preset 4.1` : un pas de plus, le preset 4.1.
+    Preset(FeatureGroup, u32),
+    /// `Step Delete 2` : retire le pas 2.
+    Delete(u32),
+    /// `Step Transition 50` : part de chaque pas passée à glisser, en pourcentage.
+    Transition(f32),
+    /// `Step Off` : plus aucun pas.
+    Off,
 }
 
 struct Parser {
@@ -803,6 +830,22 @@ impl Parser {
             Some(Token::Keyword(Keyword::Effect)) => {
                 self.position += 1;
                 Command::ApplyEffect(self.integer("numéro d'effet")?)
+            }
+            Some(Token::Keyword(Keyword::Step)) => {
+                self.position += 1;
+                let step = if self.eat(Keyword::Preset) {
+                    let (family, number) = self.preset_ref()?;
+                    StepCommand::Preset(family, number)
+                } else if self.eat(Keyword::Delete) {
+                    StepCommand::Delete(self.integer("numéro du pas")?)
+                } else if self.eat(Keyword::Transition) {
+                    StepCommand::Transition(self.level()?)
+                } else if self.eat(Keyword::Off) {
+                    StepCommand::Off
+                } else {
+                    StepCommand::Programmer
+                };
+                Command::Step(step)
             }
             Some(Token::Keyword(Keyword::Fan)) => {
                 self.position += 1;
@@ -1299,6 +1342,13 @@ mod tests {
         assert_eq!(parse("ProgTime Off"), Ok(Command::ProgTime { on: Some(false), fade: None, delay: None }));
         assert_eq!(parse("prog 2 delay 1"), Ok(Command::ProgTime { on: Some(true), fade: Some(2.0), delay: Some(1.0) }));
         assert_eq!(parse("Fan 3"), Ok(Command::Fan(3)));
+        assert_eq!(parse("Step"), Ok(Command::Step(StepCommand::Programmer)));
+        assert_eq!(parse("Step Preset 4.1"), Ok(Command::Step(StepCommand::Preset(FeatureGroup::Color, 1))));
+        assert_eq!(parse("ste del 2"), Ok(Command::Step(StepCommand::Delete(2))));
+        assert_eq!(parse("Step Transition 50"), Ok(Command::Step(StepCommand::Transition(50.0))));
+        assert_eq!(parse("Step Off"), Ok(Command::Step(StepCommand::Off)));
+        assert!(parse("Step Transition 150").is_err());
+        assert!(matches!(parse("st cu"), Ok(Command::Store { .. })), "st reste Store");
         assert_eq!(parse("Fan Off"), Ok(Command::Fan(1)));
         assert!(parse("Fan 6").is_err());
         assert_eq!(parse("Wings 2"), Ok(Command::Wings(2)));

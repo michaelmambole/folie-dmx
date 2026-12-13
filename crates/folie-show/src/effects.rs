@@ -109,6 +109,8 @@ pub struct Effect {
     /// Part de chaque pas passée à glisser depuis le précédent, en pourcentage :
     /// 0 saute d'un pas à l'autre, 100 glisse sans jamais s'arrêter.
     pub transition: f32,
+    /// Glissé arrondi entre les pas : quatre positions en carré tracent un cercle.
+    pub curve: bool,
 }
 
 impl Effect {
@@ -154,6 +156,7 @@ pub fn templates() -> Vec<Effect> {
         fade_out: 0.0,
         steps: Vec::new(),
         transition: DEFAULT_TRANSITION,
+        curve: false,
     };
     let color = |c: &str| Attribute::ColorMix(c.into());
     let rgb = |r: f32, g: f32, b: f32| Step::Values(vec![(color("Red"), r), (color("Green"), g), (color("Blue"), b)]);
@@ -186,8 +189,11 @@ pub fn templates() -> Vec<Effect> {
         Effect {
             steps: vec![rgb(100.0, 0.0, 0.0), rgb(0.0, 100.0, 0.0), rgb(0.0, 0.0, 100.0)],
             transition: 30.0,
-            ..effect("Pas couleurs", EffectRate::Beats(4.0), 0.0, Vec::new())
+            // Une vague de couleurs qui parcourt la sélection.
+            ..effect("Pas couleurs", EffectRate::Beats(4.0), 360.0, Vec::new())
         },
+        // Vide : on y ajoute ses positions avec `Step`, et la courbe passe par elles.
+        Effect { curve: true, ..effect("Parcours", EffectRate::Beats(4.0), 0.0, Vec::new()) },
     ]
 }
 
@@ -214,6 +220,8 @@ pub(crate) struct EffectEntry {
     steps: Vec<StepEntry>,
     #[serde(default = "default_transition", skip_serializing_if = "is_default_transition")]
     transition: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    curve: bool,
 }
 
 /// {"preset": "color.3"} ou {"values": {"color_mix:Red": 100.0}}.
@@ -325,6 +333,7 @@ impl EffectEntry {
             fade_out: effect.fade_out,
             steps: effect.steps.iter().map(StepEntry::from_step).collect(),
             transition: effect.transition,
+            curve: effect.curve,
         }
     }
 
@@ -374,6 +383,7 @@ impl EffectEntry {
             fade_out: self.fade_out.clamp(0.0, 3600.0),
             steps,
             transition: self.transition.clamp(0.0, 100.0),
+            curve: self.curve,
         })
     }
 }
@@ -414,7 +424,7 @@ mod tests {
     #[test]
     fn file_round_trip() {
         let steps = vec![Step::Preset(FeatureGroup::Color, 3), Step::Values(vec![(Attribute::Dimmer, 40.0)])];
-        let effect = Effect { fan: Shape::ToCenter, steps, transition: 25.0, ..with_targets(3, 180.0, 1, 1) };
+        let effect = Effect { fan: Shape::ToCenter, steps, transition: 25.0, curve: true, ..with_targets(3, 180.0, 1, 1) };
         let json = serde_json::to_string(&EffectEntry::from_effect(&effect)).unwrap();
         let entry: EffectEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(entry.into_effect(|_| true), Some(effect.clone()));

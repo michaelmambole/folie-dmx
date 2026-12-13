@@ -90,11 +90,18 @@ pub struct EffectLine {
     pub steps: Vec<Vec<Option<u16>>>,
     /// Part de chaque pas passée à glisser depuis le précédent, de 0 à 1.
     pub transition: f32,
+    /// Glissé arrondi : une courbe passe par les pas au lieu d'aller droit de l'un à
+    /// l'autre (quatre positions en carré tracent un cercle).
+    pub curve: bool,
 }
+
+/// Pente de la courbe arrondie à chaque pas, en part de l'écart entre ses voisins : avec
+/// cette valeur, quatre points en carré donnent un cercle à moins de 0,1 % près.
+const CURVE_TANGENT: f64 = 0.828_427_124_746_190_1; // 2 (√2 − 1)
 
 /// Valeur d'une suite de pas à une phase (en cycles) : chaque pas dure 1/n du cycle et
 /// commence par glisser depuis le précédent pendant `transition` de sa durée.
-pub fn step_value(steps: &[Option<u16>], phase: f64, transition: f64, under: f64) -> f64 {
+pub fn step_value(steps: &[Option<u16>], phase: f64, transition: f64, curve: bool, under: f64) -> f64 {
     let count = steps.len();
     if count == 0 {
         return under;
@@ -109,8 +116,20 @@ pub fn step_value(steps: &[Option<u16>], phase: f64, transition: f64, under: f64
     }
     let previous = at((index + count - 1) % count);
     let t = within / transition;
-    // Départ et arrivée en douceur.
-    previous + (current - previous) * t * t * (3.0 - 2.0 * t)
+    if !curve {
+        // Départ et arrivée en douceur.
+        return previous + (current - previous) * t * t * (3.0 - 2.0 * t);
+    }
+    // Courbe d'Hermite : elle passe par chaque pas, avec une pente tirée de ses voisins.
+    let before = at((index + count - 2) % count);
+    let after = at((index + 1) % count);
+    let (m1, m2) = (CURVE_TANGENT * (current - before), CURVE_TANGENT * (after - previous));
+    let (t2, t3) = (t * t, t * t * t);
+    let value = (2.0 * t3 - 3.0 * t2 + 1.0) * previous
+        + (t3 - 2.0 * t2 + t) * m1
+        + (-2.0 * t3 + 3.0 * t2) * current
+        + (t3 - t2) * m2;
+    value.clamp(0.0, u16::MAX as f64)
 }
 
 /// Effet prêt à jouer. `id` est stable tant que l'effet est le même : la
@@ -136,7 +155,7 @@ impl EffectInstance {
             for (index, (key, offset)) in line.params.iter().enumerate() {
                 let under = base(key) as f64;
                 let value = if let Some(steps) = line.steps.get(index) {
-                    step_value(steps, phase + *offset as f64, line.transition as f64, under)
+                    step_value(steps, phase + *offset as f64, line.transition as f64, line.curve, under)
                 } else {
                     let seed = ((key.fixture.0 as u64) << 20) ^ key.parameter as u64;
                     let level = line.waveform.level_with(phase + *offset as f64, line.duty as f64, seed);
@@ -273,14 +292,24 @@ mod tests {
     fn steps_hold_then_glide() {
         let steps = [Some(0), Some(1000), None];
         // Trois pas d'un tiers de cycle ; sans transition, chacun tient sa valeur.
-        assert_eq!(step_value(&steps, 0.1, 0.0, 500.0), 0.0);
-        assert_eq!(step_value(&steps, 0.4, 0.0, 500.0), 1000.0);
-        assert_eq!(step_value(&steps, 0.8, 0.0, 500.0), 500.0, "pas vide : la valeur sous l'effet");
+        assert_eq!(step_value(&steps, 0.1, 0.0, false, 500.0), 0.0);
+        assert_eq!(step_value(&steps, 0.4, 0.0, false, 500.0), 1000.0);
+        assert_eq!(step_value(&steps, 0.8, 0.0, false, 500.0), 500.0, "pas vide : la valeur sous l'effet");
         // Transition de moitié : le pas 2 glisse depuis le pas 1 pendant la moitié de sa durée.
-        let middle = step_value(&steps, 1.0 / 3.0 + 1.0 / 12.0, 0.5, 500.0);
+        let middle = step_value(&steps, 1.0 / 3.0 + 1.0 / 12.0, 0.5, false, 500.0);
         assert!((middle - 500.0).abs() < 1e-6, "mi-chemin : {middle}");
-        assert_eq!(step_value(&steps, 0.6, 0.5, 500.0), 1000.0, "puis il tient");
-        assert_eq!(step_value(&steps, 1.05, 0.0, 500.0), 0.0, "le cycle boucle");
+        assert_eq!(step_value(&steps, 0.6, 0.5, false, 500.0), 1000.0, "puis il tient");
+        assert_eq!(step_value(&steps, 1.05, 0.0, false, 500.0), 0.0, "le cycle boucle");
+        // Arrondi : quatre positions en carré tracent un cercle.
+        let (low, mid, high) = (Some(10_000), Some(30_000), Some(50_000));
+        let (pan, tilt) = ([mid, high, mid, low], [high, mid, low, mid]);
+        for i in 0..=40 {
+            let phase = i as f64 / 40.0;
+            let x = step_value(&pan, phase, 1.0, true, 0.0) - 30_000.0;
+            let y = step_value(&tilt, phase, 1.0, true, 0.0) - 30_000.0;
+            let radius = (x * x + y * y).sqrt();
+            assert!((radius - 20_000.0).abs() < 40.0, "rayon {radius} à la phase {phase}");
+        }
     }
 
     #[test]
@@ -305,6 +334,7 @@ mod tests {
                 params: vec![(key(1), 0.0), (key(2), 0.5)],
                 steps: Vec::new(),
                 transition: 0.0,
+                curve: false,
             }],
             fade_in: 0.0,
             fade_out: 0.0,
@@ -348,6 +378,7 @@ mod tests {
                 params: vec![(key, 0.0)],
                 steps: Vec::new(),
                 transition: 0.0,
+                curve: false,
             }],
             fade_in: 2.0,
             fade_out: 4.0,

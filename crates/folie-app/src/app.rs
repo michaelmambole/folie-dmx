@@ -3696,7 +3696,7 @@ mod tests {
         let steps = |h: &Harness<'_, FolieApp>| h.state().console.programmer_effects()[0].steps.clone();
         assert_eq!(steps(&harness).len(), 3);
         assert_eq!(harness.state().snapshot.running_effects, 1);
-        harness.get_by_label("1 couleur  ×");
+        harness.get_by_label("1 couleur");
 
         harness.get_by_label("+ Preset").click();
         harness.run_steps(2);
@@ -3705,7 +3705,7 @@ mod tests {
         harness.get_by_label("1 Rouge").click();
         settle(&mut harness);
         assert_eq!(steps(&harness)[3], folie_show::Step::Preset(folie_fixture::FeatureGroup::Color, 1));
-        harness.get_by_label("4 Rouge  ×");
+        harness.get_by_label("4 Rouge");
 
         harness.get_by_label("+ Programmer").click();
         settle(&mut harness);
@@ -3718,9 +3718,26 @@ mod tests {
             harness.render().expect("rendu").save(&path).expect("écriture de l'image");
         }
 
-        harness.get_by_label("1 couleur  ×").click();
+        // Menu d'un pas : le Rouge avance d'une place, puis le premier pas est retiré.
+        harness.get_by_label("4 Rouge").click();
+        harness.run_steps(2);
+        harness.get_by_label("Avancer").click();
         settle(&mut harness);
-        assert_eq!(steps(&harness).len(), 4, "un clic retire le pas");
+        assert_eq!(steps(&harness)[2], folie_show::Step::Preset(folie_fixture::FeatureGroup::Color, 1));
+        harness.get_by_label("1 couleur").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Avancer").is_none(), "le premier pas ne peut pas avancer");
+        harness.get_by_label("Retirer le pas").click();
+        settle(&mut harness);
+        assert_eq!(steps(&harness).len(), 4);
+        harness.get_by_label("Arrondi").click();
+        settle(&mut harness);
+        assert!(harness.state().console.programmer_effects()[0].curve);
+        // En ligne de commande : sur le dernier effet du programmer.
+        command(&mut harness, "Step Delete 1");
+        command(&mut harness, "Step Transition 0");
+        let effect = &harness.state().console.programmer_effects()[0];
+        assert_eq!((effect.steps.len(), effect.transition), (3, 0.0));
     }
 
     #[test]

@@ -69,6 +69,7 @@ pub fn instance(effect: &Effect, id: u64, patch: &Patch, presets: &Presets) -> E
                 params,
                 steps: Vec::new(),
                 transition: 0.0,
+                curve: false,
             }
         })
         .collect();
@@ -116,6 +117,7 @@ fn step_line(effect: &Effect, patch: &Patch, presets: &Presets) -> Option<Engine
         params,
         steps,
         transition: effect.transition.clamp(0.0, 100.0) / 100.0,
+        curve: effect.curve,
     })
 }
 
@@ -227,6 +229,48 @@ impl Console {
             Some(effect) => Ok(Outcome::changed(format!("Effet « {} » retiré de Mes effets", effect.name))),
             None => invalid(format!("Mes effets : la case {number} est vide")),
         }
+    }
+
+    /// `Step …` : agit sur les pas du dernier effet lancé dans le programmer.
+    pub fn step_command(&mut self, step: crate::command::StepCommand) -> Result<Outcome, CommandError> {
+        use crate::command::StepCommand;
+        let Some(index) = self.effects.len().checked_sub(1) else {
+            return invalid("aucun effet dans le programmer : lancez-en un d'abord (Effect 8)");
+        };
+        if step == StepCommand::Programmer {
+            return self.add_effect_step_from_programmer(index);
+        }
+        let effect = &mut self.effects[index];
+        let name = effect.name.clone();
+        let message = match step {
+            StepCommand::Programmer => unreachable!(),
+            StepCommand::Preset(family, number) => {
+                let Some(preset) = self.show.presets.get(&(family, number)) else {
+                    return invalid(format!("le preset {}.{number} n'existe pas", family.preset_number()));
+                };
+                effect.steps.push(Step::Preset(family, number));
+                let label = if preset.name.is_empty() { String::new() } else { format!(" « {} »", preset.name) };
+                format!("Pas {} de « {name} » : preset {}.{number}{label}", effect.steps.len(), family.preset_number())
+            }
+            StepCommand::Delete(number) => {
+                let count = effect.steps.len();
+                if number == 0 || number as usize > count {
+                    return invalid(format!("« {name} » n'a pas de pas {number} ({count} pas)"));
+                }
+                effect.steps.remove(number as usize - 1);
+                format!("Pas {number} retiré de « {name} »")
+            }
+            StepCommand::Transition(percent) => {
+                effect.transition = percent;
+                format!("« {name} » : transition {percent} %")
+            }
+            StepCommand::Off => {
+                effect.steps.clear();
+                format!("« {name} » : plus aucun pas")
+            }
+        };
+        self.effects_changed();
+        Ok(Outcome::info(message))
     }
 
     /// Ajoute à l'effet n° `index` un pas fait des valeurs du programmer sur ses cibles :

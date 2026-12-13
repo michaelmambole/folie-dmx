@@ -290,7 +290,7 @@ d'intensité, un arc-en-ciel. La fenêtre **Effets** (Cmd 7 / Ctrl 7) les rassem
   (ses options, rubrique **Tempo**).
 - **Modèles** : sélectionnez des fixtures puis cliquez un modèle, ou tapez `Effect 4`.
   1 Sinus dimmer, 2 Chenillard, 3 Vague, 4 Cercle, 5 Arc-en-ciel, 6 Pulse,
-  7 Scintillement, 8 Pas couleurs.
+  7 Scintillement, 8 Pas couleurs, 9 Parcours.
 - **En cours dans le programmer** : chaque effet lancé, avec ses réglages :
   - **Vitesse** : en temps du tempo, ou en hertz ;
   - **Éventail** : le décalage de phase d'une fixture à l'autre, et sa forme
@@ -310,7 +310,7 @@ d'intensité, un arc-en-ciel. La fenêtre **Effets** (Cmd 7 / Ctrl 7) les rassem
 un autre : la rangée **Pas** de chaque effet en cours les aligne, et l'effet les joue
 l'un après l'autre sur un cycle, chaque fixture décalée selon l'éventail.
 
-![Le modèle Pas couleurs : trois pas rouge, vert, bleu sur les lyres.](captures/effets-pas.png){width=80%}
+![Le modèle Pas couleurs : trois pas rouge, vert, bleu, en vague sur les lyres.](captures/effets-pas.png){width=80%}
 
 - **+ Preset** ajoute un pas qui est un preset du show, de n'importe quelle famille :
   trois presets de couleur font un chenillard de couleurs en un seul effet. C'est une
@@ -319,13 +319,24 @@ l'un après l'autre sur un cycle, chaque fixture décalée selon l'éventail.
 - **+ Programmer** ajoute un pas fait des valeurs que le programmer donne aux cibles de
   l'effet : réglez une position, ajoutez-la, réglez la suivante… pour dessiner un
   parcours.
-- Un clic sur un pas le retire.
+- Un clic sur un pas ouvre son menu : **Avancer**, **Reculer** (changer sa place dans
+  le cycle) ou **Retirer le pas**.
 - **Transition** : la part de chaque pas passée à glisser depuis le précédent. À 0 %,
   l'effet saute d'un pas à l'autre ; à 100 %, il glisse sans jamais s'arrêter.
+- **Arrondi** : une courbe passe par les pas au lieu d'aller droit de l'un à l'autre.
+  Quatre positions en carré tracent alors un cercle, huit une forme plus libre.
 - Il faut au moins deux pas. Un paramètre qu'un pas ne touche pas garde, pendant ce
   pas, la valeur qui est sous l'effet. Vitesse, éventail, ailes, blocs et fondus
   valent aussi pour les pas, et un effet peut avoir à la fois des pas et des lignes
   d'onde.
+
+**Dessiner un parcours.** Sélectionnez les lyres et lancez le modèle **9 Parcours** :
+un effet vide, à glissé arrondi. Réglez une première position et tapez `Step` (ou
+**+ Programmer**), puis la suivante et `Step`, et ainsi de suite. Dès deux pas, les
+lyres suivent le parcours ; un éventail le leur fait parcourir l'une après l'autre.
+
+En ligne de commande, `Step` agit sur le dernier effet lancé : `Step Preset 4.1`,
+`Step Delete 2`, `Step Transition 50`, `Step Off`.
 
 Les effets du programmer apparaissent aussi en pastilles violettes dans le Programmer ;
 un clic sur une pastille arrête l'effet. Un effet présent dans le programmer est

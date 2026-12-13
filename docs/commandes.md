@@ -86,7 +86,26 @@ Les presets s'écrivent famille.numéro. Familles :
 | Contrôle | 7 |
 
 Effets modèles : 1 Sinus dimmer, 2 Chenillard, 3 Vague, 4 Cercle, 5 Arc-en-ciel,
-6 Pulse, 7 Scintillement, 8 Pas couleurs (un effet à pas : rouge, vert, bleu). Ceux du pool « Mes effets » se lancent depuis la fenêtre Effets.
+6 Pulse, 7 Scintillement, 8 Pas couleurs (un effet à pas : rouge, vert, bleu),
+9 Parcours (effet à pas vide, à remplir avec `Step`). Ceux du pool « Mes effets » se lancent depuis la fenêtre Effets.
+
+### Effets à pas
+
+Comme les phasers de grandMA3, un effet peut passer d'un pas à l'autre sur un cycle.
+Les commandes `Step` agissent sur le dernier effet lancé dans le programmer :
+
+| Commande | Effet |
+|---|---|
+| `Step` | ajoute un pas fait des valeurs que le programmer donne aux cibles de l'effet |
+| `Step Preset 4.1` | ajoute un pas : le preset 4.1 (référence vivante) |
+| `Step Delete 2` | retire le pas 2 |
+| `Step Transition 50` | chaque pas passe la moitié de sa durée à glisser depuis le précédent (0 : saut, 100 : glissé continu) |
+| `Step Off` | retire tous les pas |
+
+Pour dessiner un parcours : sélectionnez les lyres, `Effect 9` (le modèle vide
+« Parcours », à glissé arrondi), puis réglez une position et tapez `Step`, la suivante et
+`Step`… Quatre positions en carré tracent un cercle ; un éventail le fait parcourir à
+la sélection.
 
 ## Programmer
 
@@ -423,6 +442,8 @@ les autres partent en Art-Net.
 | Delete | `de`, `del` |
 | Fade | `fa` |
 | Wait | `w` |
+| Store | `st` (malgré Step) |
+| Tracking | `tr` (malgré Transition) |
 
 Les autres mots s'abrègent par leur début, tant qu'un seul mot commence ainsi :
 `stor`, `lab`, `mac`, `up`, `prog`. Un début ambigu est refusé avec la liste des possibilités :
