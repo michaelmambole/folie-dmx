@@ -14,7 +14,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Bound;
 
-use folie_engine::Command as EngineCommand;
 use folie_fixture::{FeatureGroup, FixtureId, ParamKey, Patch, Target};
 use folie_show::{CueNumber, CueValue, Preset, Sequence, executor_label};
 
@@ -92,6 +91,7 @@ impl Console {
                 .flat_map(|(fixture, parameters)| parameters.iter().map(|(name, value)| ((*fixture, name.clone()), *value)))
                 .collect()
         };
+        let cue_times = cue.param_times.clone();
         let wanted: Option<HashSet<ParamKey>> = only.map(|targets| {
             targets
                 .iter()
@@ -112,12 +112,17 @@ impl Console {
             if wanted.as_ref().is_some_and(|w| !w.contains(&key)) {
                 continue;
             }
+            // Les temps propres de la cue chargée reviennent avec ses valeurs.
+            match cue_times.get(&fixture).and_then(|p| p.get(&name)) {
+                Some(timing) => self.param_times.insert(key, *timing),
+                None => self.param_times.remove(&key),
+            };
             match value {
                 CueValue::Release => {
                     self.origins.remove(&key);
                     self.programmer.remove(&key);
                     self.released.insert(key);
-                    self.send_programmer(EngineCommand::ReleaseAttribute(key));
+                    self.send_release(key);
                 }
                 value => {
                     let Some(dmx) = resolved(value, fixture, &name, &self.show.patch, &self.show.presets) else { continue };
@@ -127,7 +132,7 @@ impl Console {
                         _ => self.origins.remove(&key),
                     };
                     self.programmer.insert(key, dmx);
-                    self.send_programmer(EngineCommand::SetAttribute { key, value: dmx });
+                    self.send_attribute(key, dmx);
                 }
             }
             loaded += 1;
@@ -240,9 +245,17 @@ impl Console {
             }
         }
         let effects = (!self.effects.is_empty()).then(|| self.effects.clone());
+        // Temps propres du programmer : réécrits s'ils diffèrent de ceux de la cue.
+        let times: Vec<(FixtureId, String, folie_show::ParamTiming)> = self
+            .stored_times()
+            .into_iter()
+            .flat_map(|(fixture, params)| params.into_iter().map(move |(name, timing)| (fixture, name, timing)))
+            .filter(|(fixture, name, timing)| cue.param_times.get(fixture).and_then(|p| p.get(name)) != Some(timing))
+            .collect();
+        let timed = times.len();
 
         let label = executor_label(executor);
-        if writes.is_empty() && effects.is_none() {
+        if writes.is_empty() && effects.is_none() && times.is_empty() {
             return Ok(Outcome::info(format!(
                 "Cue {number} de l'executor {label} : rien à mettre à jour, le programmer donne déjà ce que fait la cue"
             )));
@@ -256,6 +269,9 @@ impl Console {
             .expect("cue vérifiée plus haut");
         for (fixture, name, value) in writes {
             cue.values.entry(fixture).or_default().insert(name, value);
+        }
+        for (fixture, name, timing) in times {
+            cue.param_times.entry(fixture).or_default().insert(name, timing);
         }
         if let Some(effects) = effects {
             cue.effects = Some(effects);
@@ -274,6 +290,9 @@ impl Console {
         }
         if !self.effects.is_empty() {
             parts.push("effets remplacés".into());
+        }
+        if timed > 0 {
+            parts.push(format!("{} écrit{}", plural(timed, "temps"), if timed > 1 { "s" } else { "" }));
         }
         Ok(Outcome::changed(format!("Cue {number} de l'executor {label} mise à jour : {}", parts.join(", "))))
     }

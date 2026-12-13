@@ -74,6 +74,36 @@ Effets modèles : 1 Sinus dimmer, 2 Chenillard, 3 Vague, 4 Cercle, 5 Arc-en-ciel
 | `Blind` | entre en blind (ou en sort) : on prépare sans toucher la scène |
 | `Blind Off` | sort du blind |
 
+## Temps du programmer et Prog Time
+
+Chaque paramètre du programmer peut avoir son propre fondu et son propre délai. Ils sont
+enregistrés dans la cue au Store, et joués tout de suite si Prog Time est allumé.
+
+| Commande | Effet |
+|---|---|
+| `Fixture 1 Thru 6 At 100 Delay 0 Thru 1` | délais étalés de 0 à 1 s sur le dimmer : les fixtures s'allument l'une après l'autre |
+| `At 50 Fade 3` | fondu de 3 s pour la valeur tapée |
+| `Attribute "Pan" At 20 Fade 4 Delay 1` | fondu et délai pour le pan seul |
+| `Fixture 1 Thru 6 Delay 0 Thru 1` | sans valeur sur la ligne : tous les paramètres de la sélection |
+| `Delay 0 Thru 1 Thru 0` | aller-retour : le milieu de la sélection attend 1 s |
+| `ProgTime` | allume Prog Time (ou l'éteint) |
+| `ProgTime 2` | l'allume, avec un fondu de 2 s pour ce qui n'a pas de temps propre |
+| `ProgTime 2 Delay 1` | avec un délai en plus |
+| `ProgTime Off` | l'éteint : le programmer change tout de suite |
+
+`Fade` et `Delay` suivent l'ordre de sélection, comme l'éventail des valeurs. Ils se placent
+après la valeur, dans n'importe quel ordre. Une valeur tapée sur la même ligne part déjà avec
+ses temps ; sinon, les temps servent aux valeurs données ensuite.
+
+Prog Time allumé, chaque changement du programmer glisse de ce qui sort vers la nouvelle
+valeur : valeurs, presets, `Release`, `At Cue 5`, et `Clear`, qui ramène tout en fondu vers
+ce que jouent les executors. Un paramètre sans temps propre prend celui de Prog Time.
+Highlight, Park et Blackout restent instantanés. Le réglage n'est pas enregistré dans le
+show : Folie redémarre Prog Time éteint.
+
+`Clear` efface aussi les temps du programmer. `At Cue 5` reprend ceux de la cue, et
+`Update` réécrit ceux qui ont changé.
+
 ## Highlight : repérer la sélection
 
 | Commande | Effet |
@@ -117,7 +147,7 @@ le highlight est allumé.
 | `Delete Group 3` | supprime ; de même `Delete Preset 4.1`, `Delete Cue 3`, `Delete Macro 3` |
 
 Une cue qui existe déjà est complétée, pas remplacée. Un executor sans séquence en reçoit
-une nouvelle. `Fade` ne vaut que pour les cues. Avec un programmer vide, `Store Cue 5`
+une nouvelle. Dans Store, `Fade` ne vaut que pour les cues. Avec un programmer vide, `Store Cue 5`
 crée une cue vide : elle ne porte qu'une commande « Au départ » (clic droit sur la cue),
 pour lancer un son, une macro, un message OSC au bon moment.
 
@@ -367,9 +397,10 @@ les autres partent en Art-Net.
 | Executor | `exec` |
 | Effect | `eff` |
 | Macro | `m` |
+| Delete | `de`, `del` |
 
 Les autres mots s'abrègent par leur début, tant qu'un seul mot commence ainsi :
-`stor`, `del`, `lab`, `mac`, `up`. Un début ambigu est refusé avec la liste des possibilités :
+`stor`, `lab`, `mac`, `up`, `prog`. Un début ambigu est refusé avec la liste des possibilités :
 `c` peut être Clear, ClearAll, Copy ou Cue.
 
 ## Raccourcis clavier

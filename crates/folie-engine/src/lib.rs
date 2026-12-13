@@ -51,6 +51,9 @@ pub enum Command {
     SetAttribute { key: ParamKey, value: u16 },
     /// Rend un paramètre à sa valeur par défaut.
     ReleaseAttribute(ParamKey),
+    /// Prog Time : le paramètre glisse de ce qui sort vers `value` (ou, sans valeur, vers ce
+    /// qui est sous le programmer) en `fade` secondes, après `delay` secondes.
+    FadeAttribute { key: ParamKey, value: Option<u16>, fade: f32, delay: f32 },
     /// Park : ces paramètres sortent à cette valeur quoi qu'il arrive (programmer,
     /// executors, Grand Master) ; seul le Blackout les coupe. Remplace la liste précédente.
     SetParked(HashMap<ParamKey, u16>),
@@ -58,6 +61,9 @@ pub enum Command {
     SetPatch(Arc<Patch>),
     /// Oublie toutes les valeurs saisies : les fixtures reviennent à leurs valeurs par défaut.
     ClearProgrammer,
+    /// Clear en Prog Time : chaque paramètre listé revient en fondu (fondu, délai) à ce qui
+    /// est sous le programmer ; les autres tout de suite.
+    ClearProgrammerTimed(HashMap<ParamKey, (f32, f32)>),
     Blackout(bool),
     /// Highlight : valeurs posées par-dessus tout (programmer compris), jamais enregistrées.
     /// Vide : plus de highlight.
@@ -263,6 +269,10 @@ struct Engine {
     /// Compteur de déclenchements, pour la priorité LTP.
     activations: u64,
     programmer_effects: Vec<EffectInstance>,
+    /// Fondus du programmer en cours (Prog Time).
+    programmer_fades: HashMap<ParamKey, ProgrammerFade>,
+    /// Ce que le programmer donnait à la trame précédente : d'où part un fondu.
+    programmer_out: HashMap<ParamKey, u16>,
     speed_masters: Vec<f32>,
     phases: Phases,
     last_frame: Instant,
@@ -301,6 +311,8 @@ impl Engine {
             stage: HashMap::new(),
             activations: 0,
             programmer_effects: Vec::new(),
+            programmer_fades: HashMap::new(),
+            programmer_out: HashMap::new(),
             speed_masters: Vec::new(),
             phases: Phases::default(),
             last_frame: Instant::now(),
@@ -348,23 +360,55 @@ impl Engine {
                         .is_some_and(|f| key.parameter < f.mode().parameters.len());
                     if exists {
                         self.state.attributes.insert(key, value);
+                        self.programmer_fades.remove(&key);
                     } else {
                         log::warn!("paramètre ignoré : {key:?}");
                     }
                 }
                 Command::ReleaseAttribute(key) => {
                     self.state.attributes.remove(&key);
+                    self.programmer_fades.remove(&key);
+                }
+                Command::FadeAttribute { key, value, fade, delay } => {
+                    let exists = self
+                        .state
+                        .patch
+                        .get(key.fixture)
+                        .is_some_and(|f| key.parameter < f.mode().parameters.len());
+                    if !exists {
+                        log::warn!("paramètre ignoré : {key:?}");
+                        continue;
+                    }
+                    self.start_programmer_fade(key, fade, delay);
+                    match value {
+                        Some(value) => self.state.attributes.insert(key, value),
+                        None => self.state.attributes.remove(&key),
+                    };
                 }
                 Command::SetParked(parked) => self.state.parked = parked,
                 Command::SetPatch(patch) => {
-                    self.state.attributes.retain(|key, _| {
-                        patch.get(key.fixture).is_some_and(|f| key.parameter < f.mode().parameters.len())
-                    });
+                    let exists = |key: &ParamKey| patch.get(key.fixture).is_some_and(|f| key.parameter < f.mode().parameters.len());
+                    self.state.attributes.retain(|key, _| exists(key));
+                    self.programmer_fades.retain(|key, _| exists(key));
                     let needed = patch.fixtures().iter().map(|f| f.universe + 1).max().unwrap_or(0);
                     self.ensure_universes(needed);
                     self.state.patch = patch;
                 }
                 Command::ClearProgrammer => {
+                    self.state.attributes.clear();
+                    self.programmer_fades.clear();
+                    self.state.channel_overrides.iter_mut().for_each(|o| o.fill(None));
+                }
+                Command::ClearProgrammerTimed(times) => {
+                    let keys: Vec<ParamKey> = self.state.attributes.keys().copied().collect();
+                    for key in keys {
+                        match times.get(&key) {
+                            Some(&(fade, delay)) => self.start_programmer_fade(key, fade, delay),
+                            None => {
+                                self.programmer_fades.remove(&key);
+                            }
+                        }
+                    }
                     self.state.attributes.clear();
                     self.state.channel_overrides.iter_mut().for_each(|o| o.fill(None));
                 }
@@ -461,6 +505,46 @@ impl Engine {
                 Command::Shutdown => self.shutting_down = true,
             }
         }
+    }
+
+    /// Un fondu du programmer part de ce qui sort en ce moment pour ce paramètre.
+    fn start_programmer_fade(&mut self, key: ParamKey, fade: f32, delay: f32) {
+        let clean = |s: f32| if s.is_finite() { s.clamp(0.0, 3600.0) } else { 0.0 };
+        let (fade, delay) = (clean(fade), clean(delay));
+        if fade + delay <= 0.0 {
+            self.programmer_fades.remove(&key);
+            return;
+        }
+        let from = self
+            .programmer_out
+            .get(&key)
+            .or_else(|| self.stage.get(&key))
+            .copied()
+            .unwrap_or_else(|| Self::default_value(&self.state.patch, &key));
+        self.programmer_fades.insert(key, ProgrammerFade { from, start: Instant::now(), fade, delay });
+    }
+
+    /// Valeurs du programmer à cet instant, fondus compris. `under` : ce qui est dessous
+    /// (executors), vers quoi revient un paramètre rendu en fondu.
+    fn programmer_values(&mut self, now: Instant, under: &HashMap<ParamKey, u16>) -> HashMap<ParamKey, u16> {
+        let patch = &self.state.patch;
+        let mut values = HashMap::with_capacity(self.state.attributes.len() + self.programmer_fades.len());
+        for (key, &target) in &self.state.attributes {
+            let value = match self.programmer_fades.get(key) {
+                Some(fade) => fade.value(target, now),
+                None => target,
+            };
+            values.insert(*key, value);
+        }
+        for (key, fade) in &self.programmer_fades {
+            if !self.state.attributes.contains_key(key) {
+                let target = under.get(key).copied().unwrap_or_else(|| Self::default_value(patch, key));
+                values.insert(*key, fade.value(target, now));
+            }
+        }
+        self.programmer_fades.retain(|_, fade| fade.progress(now) < 1.0);
+        self.programmer_out.clone_from(&values);
+        values
     }
 
     fn default_value(patch: &Patch, key: &ParamKey) -> u16 {
@@ -791,7 +875,8 @@ impl Engine {
         let mut values = self.playback_values(now, dt);
         // Le programmer passe devant les executors, et ses effets devant ses valeurs fixes ;
         // un effet relatif tourne autour de ce qui est dessous.
-        values.extend(self.state.attributes.iter().map(|(k, v)| (*k, *v)));
+        let programmer = self.programmer_values(now, &values);
+        values.extend(programmer);
         let mut programmer_effects = HashMap::new();
         let played = self.phases.layer(PROGRAMMER_LAYER, &self.programmer_effects, dt, dt, self.state.tempo);
         for (effect, phase, size) in played {
@@ -883,6 +968,33 @@ impl Engine {
     fn publish(&mut self) {
         self.state.frame += 1;
         self.published.lock().unwrap().clone_from(&self.state);
+    }
+}
+
+/// Fondu d'un paramètre du programmer (Prog Time).
+#[derive(Debug, Clone, Copy)]
+struct ProgrammerFade {
+    from: u16,
+    start: Instant,
+    fade: f32,
+    delay: f32,
+}
+
+impl ProgrammerFade {
+    fn progress(&self, now: Instant) -> f32 {
+        let elapsed = now.saturating_duration_since(self.start).as_secs_f32() - self.delay;
+        if elapsed < 0.0 {
+            0.0
+        } else if self.fade <= 0.0 {
+            1.0
+        } else {
+            (elapsed / self.fade).min(1.0)
+        }
+    }
+
+    fn value(&self, target: u16, now: Instant) -> u16 {
+        let t = self.progress(now);
+        (self.from as f32 + (target as f32 - self.from as f32) * t).round() as u16
     }
 }
 
@@ -1714,6 +1826,47 @@ mod tests {
         engine.send(Command::SetGrandMaster(1.0));
         engine.send(Command::SetParked(HashMap::new()));
         assert_eq!(out(2), 0xC8, "libéré : le programmer revient");
+        engine.shutdown();
+    }
+
+    /// Prog Time : une valeur du programmer attend son délai, glisse pendant son fondu, et
+    /// un Clear en fondu la ramène à ce qui est dessous ; une valeur sans temps reste instantanée.
+    #[test]
+    fn programmer_values_fade_and_wait_their_delay() {
+        use folie_fixture::{FixtureId, PatchedFixture, ofl};
+
+        let json = include_str!("../../../library/martin/rush-mh-6-wash.json");
+        let mh6 = Arc::new(ofl::parse(json, "martin/rush-mh-6-wash", "Martin").unwrap());
+        let mut patch = Patch::default();
+        let fixture = PatchedFixture { id: FixtureId(1), name: "MH6".into(), fixture_type: mh6, mode: 0, universe: 0, address: 1 };
+        patch.add(fixture).unwrap();
+        let dimmer = ParamKey { fixture: FixtureId(1), parameter: 1 };
+        let engine = spawn(EngineConfig { universes: 1, rate_hz: 200.0 }, Vec::new());
+        let value = |e: &EngineHandle| e.snapshot().values.get(&dimmer).copied().unwrap_or(0);
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        engine.send(Command::SetPatch(Arc::new(patch)));
+        engine.send(Command::FadeAttribute { key: dimmer, value: Some(0xFF00), fade: 0.6, delay: 0.3 });
+        wait(150);
+        assert_eq!(value(&engine), 0, "pendant le délai, rien ne bouge");
+        assert_eq!(engine.snapshot().attributes[&dimmer], 0xFF00, "le programmer tient déjà sa valeur");
+        wait(450);
+        let middle = value(&engine);
+        assert!((0x2000..0xE000).contains(&middle), "à mi-fondu : {middle:#x}");
+        wait(500);
+        assert_eq!(value(&engine), 0xFF00, "fondu fini");
+
+        engine.send(Command::ClearProgrammerTimed(HashMap::from([(dimmer, (0.6, 0.0))])));
+        wait(300);
+        let middle = value(&engine);
+        assert!((0x2000..0xE000).contains(&middle), "Clear en fondu, à mi-chemin : {middle:#x}");
+        assert!(engine.snapshot().attributes.is_empty(), "le programmer est déjà vide");
+        wait(500);
+        assert_eq!(value(&engine), 0, "revenu à la valeur par défaut");
+
+        engine.send(Command::FadeAttribute { key: dimmer, value: Some(0x8000), fade: 5.0, delay: 0.0 });
+        engine.send(Command::SetAttribute { key: dimmer, value: 0x4000 });
+        wait(50);
+        assert_eq!(value(&engine), 0x4000, "une valeur sans temps coupe le fondu");
         engine.shutdown();
     }
 }

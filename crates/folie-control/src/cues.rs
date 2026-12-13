@@ -362,6 +362,7 @@ impl Console {
                 values.entry(key.fixture).or_default().insert(parameter.name.clone(), CueValue::Release);
             }
         }
+        let times = self.stored_times();
 
         let executor = self.selected_executor;
         let sequence_number = match self.show.executors.get(&executor) {
@@ -385,6 +386,9 @@ impl Console {
         for (fixture, parameters) in values {
             cue.values.entry(fixture).or_default().extend(parameters);
         }
+        for (fixture, parameters) in times {
+            cue.param_times.entry(fixture).or_default().extend(parameters);
+        }
         if let Some(name) = name {
             cue.name = name;
         }
@@ -402,6 +406,21 @@ impl Console {
         };
         self.sync_playback();
         Ok(Outcome::changed(message))
+    }
+
+    /// Temps propres du programmer à enregistrer : ceux des paramètres qui entrent dans la
+    /// cue (valeurs et relâchés), par fixture et nom de paramètre.
+    pub(crate) fn stored_times(&self) -> BTreeMap<FixtureId, BTreeMap<String, ParamTiming>> {
+        let mut times: BTreeMap<FixtureId, BTreeMap<String, ParamTiming>> = BTreeMap::new();
+        for (key, timing) in &self.param_times {
+            if timing.is_empty() || !(self.programmer.contains_key(key) || self.released.contains(key)) {
+                continue;
+            }
+            if let Some(parameter) = self.show.patch.get(key.fixture).and_then(|f| f.mode().parameters.get(key.parameter)) {
+                times.entry(key.fixture).or_default().insert(parameter.name.clone(), *timing);
+            }
+        }
+        times
     }
 
     pub fn delete_cue(&mut self, number: CueNumber) -> Result<Outcome, CommandError> {

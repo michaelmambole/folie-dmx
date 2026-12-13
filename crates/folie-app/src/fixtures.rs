@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, Color32, Rect, RichText, Sense, pos2, vec2};
-use folie_control::{CommandError, Console, Outcome, SelectMode};
+use folie_control::{CommandError, Console, Outcome, ProgTime, SelectMode};
 use folie_engine::Snapshot;
 use folie_fixture::archive;
 use folie_fixture::{
@@ -641,6 +641,11 @@ let ofl = library.ofl();
                     action = Some(if parked { console.unpark(false) } else { console.park() });
                 }
             });
+            ui.horizontal(|ui| {
+                if let Some(outcome) = prog_time_bar(ui, console) {
+                    action = Some(Ok(outcome));
+                }
+            });
             selection_chips(ui, console.selection());
             effect_chips(ui, console);
         });
@@ -1165,6 +1170,12 @@ impl Row<'_> {
                 if let Some(e) = effect {
                     ui.label(RichText::new(e.summary()).size(11.0).color(theme::EFFECT));
                 }
+                if let Some(times) = times_summary(console, parameter) {
+                    let color = if console.prog_time().on { theme::EXECUTOR } else { theme::MUTED };
+                    ui.label(RichText::new(times).size(11.0).color(color)).on_hover_text(
+                        "Temps propres dans le programmer : enregistrés avec la cue, joués en direct si Prog Time est allumé",
+                    );
+                }
                 bar
             })
             .inner;
@@ -1263,4 +1274,60 @@ fn french_date(date: &str) -> String {
         [y, m, d] => format!("{d}/{m}/{y}"),
         _ => date.to_string(),
     }
+}
+
+/// Touche Prog Time, ambre quand elle est allumée, et son fondu et son délai.
+pub(crate) fn prog_time_bar(ui: &mut egui::Ui, console: &mut Console) -> Option<Outcome> {
+    let current = console.prog_time();
+    let mut wanted = current;
+    let button = if current.on {
+        egui::Button::new(RichText::new("Prog Time").color(Color32::from_rgb(40, 32, 6))).fill(theme::EXECUTOR).stroke(egui::Stroke::new(1.0, theme::EXECUTOR))
+    } else {
+        egui::Button::new(RichText::new("Prog Time").color(theme::EXECUTOR))
+            .fill(theme::EXECUTOR.gamma_multiply(0.12))
+            .stroke(egui::Stroke::new(1.0, theme::EXECUTOR.gamma_multiply(0.6)))
+    };
+    let help = if current.on {
+        "Prog Time allumé : le programmer change en fondu (Clear compris). Cliquer pour revenir aux changements instantanés"
+    } else {
+        "Les changements du programmer partent en fondu, au temps propre de chaque paramètre (Fade, Delay) sinon à celui-ci (commande ProgTime)"
+    };
+    if ui.add(button).on_hover_text(help).clicked() {
+        wanted.on = !current.on;
+    }
+    let seconds = |ui: &mut egui::Ui, label: &str, value: &mut f32, help: &str| {
+        let label = ui.label(RichText::new(label).color(theme::MUTED));
+        ui.add(egui::DragValue::new(value).range(0.0..=60.0).speed(0.05).max_decimals(2).suffix(" s"))
+            .labelled_by(label.id)
+            .on_hover_text(help);
+    };
+    seconds(ui, "fondu", &mut wanted.fade, "Fondu de Prog Time, pour les paramètres sans temps propre");
+    seconds(ui, "délai", &mut wanted.delay, "Délai de Prog Time, pour les paramètres sans délai propre");
+    (wanted != current).then(|| console.set_prog_time(ProgTime { on: wanted.on, ..wanted }))
+}
+
+/// Temps propres d'un paramètre sur la sélection : « fondu 2 s · délai 0–1 s ».
+fn times_summary(console: &Console, reference: &Parameter) -> Option<String> {
+    let (mut fades, mut delays) = (Vec::new(), Vec::new());
+    for target in console.selection() {
+        for parameter in folie_control::matching(&console.show.patch, *target, reference) {
+            if let Some(timing) = console.programmer_times().get(&ParamKey { fixture: target.fixture, parameter }) {
+                fades.extend(timing.fade);
+                delays.extend(timing.delay);
+            }
+        }
+    }
+    let range = |values: &[f32]| {
+        let (low, high) = values.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+        let n = |v: f32| format!("{}", (v * 100.0).round() / 100.0).replace('.', ",");
+        if (high - low).abs() < 0.005 { format!("{} s", n(low)) } else { format!("{}–{} s", n(low), n(high)) }
+    };
+    let mut parts = Vec::new();
+    if !fades.is_empty() {
+        parts.push(format!("fondu {}", range(&fades)));
+    }
+    if !delays.is_empty() {
+        parts.push(format!("délai {}", range(&delays)));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }

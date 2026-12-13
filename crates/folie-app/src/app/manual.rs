@@ -448,7 +448,7 @@ fn manual_captures() {
     c.no_window();
     c.save_screen("accueil-patche");
     c.command("Group 3");
-    c.command("At 80");
+    c.command("At 80 Delay 0 Thru 0.6");
     c.command("Preset 4.2");
     c.command("Preset 2.1");
     c.type_command("Group 3 At 80");

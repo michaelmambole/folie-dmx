@@ -30,10 +30,10 @@ use folie_engine::{Command as EngineCommand, EngineHandle};
 use folie_fixture::{
     Attribute, Capability, CapabilityKind, FeatureGroup, FixtureId, Orientation, ParamKey, Parameter, Patch, PatchError, Target,
 };
-use folie_show::{CueNumber, Effect, Group, Preset, Show};
+use folie_show::{CueNumber, Effect, Group, ParamTiming, Preset, Show};
 use thiserror::Error;
 
-use command::{Command, Item, Object, PageMove, Selection, SyntaxError, Value};
+use command::{Command, Item, Object, PageMove, Selection, SyntaxError, Time, Value};
 
 #[derive(Debug, Error)]
 pub enum CommandError {
@@ -170,6 +170,14 @@ pub fn preset_gobo(preset: &Preset, patch: &Patch) -> Option<folie_fixture::gobo
     })
 }
 
+/// Le paramètre visé par `Attribute "Pan"` (nom, nom de base ou attribut) ; sans nom, le dimmer.
+fn is_named(p: &Parameter, name: Option<&str>) -> bool {
+    match name {
+        None => p.attribute == Attribute::Dimmer,
+        Some(name) => [p.base_name.as_str(), p.name.as_str(), &p.attribute.label()].iter().any(|n| n.eq_ignore_ascii_case(name)),
+    }
+}
+
 /// Contenu d'un programmer : valeurs, liens aux presets, relâchés et effets.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ProgrammerState {
@@ -178,6 +186,7 @@ pub(crate) struct ProgrammerState {
     released: HashSet<ParamKey>,
     effects: Vec<Effect>,
     loaded_cue: Option<(u32, CueNumber)>,
+    times: HashMap<ParamKey, ParamTiming>,
 }
 
 impl ProgrammerState {
@@ -187,10 +196,26 @@ impl ProgrammerState {
         self.values.retain(|key, _| exists(key));
         self.origins.retain(|key, _| exists(key));
         self.released.retain(exists);
+        self.times.retain(|key, _| exists(key));
         for effect in &mut self.effects {
             effect.targets.retain(|t| patch.contains(*t));
         }
         self.effects.retain(|e| !e.targets.is_empty());
+    }
+}
+
+/// Prog Time : les changements du programmer partent en fondu, au temps propre de chaque
+/// paramètre (`Fade`, `Delay`), sinon à celui-ci.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProgTime {
+    pub on: bool,
+    pub fade: f32,
+    pub delay: f32,
+}
+
+impl Default for ProgTime {
+    fn default() -> Self {
+        Self { on: false, fade: 2.0, delay: 0.0 }
     }
 }
 
@@ -220,6 +245,10 @@ pub struct Console {
     effects: Vec<Effect>,
     /// Dernière cue chargée (`At Cue 5`) : executor et numéro. `Update` la vise par défaut.
     loaded_cue: Option<(u32, CueNumber)>,
+    /// Temps propres des paramètres (`Fade`, `Delay`) : joués en Prog Time, enregistrés
+    /// dans la cue au Store.
+    param_times: HashMap<ParamKey, ParamTiming>,
+    prog_time: ProgTime,
     /// Blind : le programmer en cours est le programmer blind, qui ne sort pas ;
     /// le moteur garde le programmer live, et `stash` le tient pour la console.
     blind: bool,
@@ -263,6 +292,8 @@ impl Console {
             released: HashSet::new(),
             effects: Vec::new(),
             loaded_cue: None,
+            param_times: HashMap::new(),
+            prog_time: ProgTime::default(),
             blind: false,
             stash: ProgrammerState::default(),
             taps: effects::TapTempo::default(),
@@ -298,6 +329,54 @@ impl Console {
         &self.released
     }
 
+    /// Temps propres des paramètres du programmer.
+    pub fn programmer_times(&self) -> &HashMap<ParamKey, ParamTiming> {
+        &self.param_times
+    }
+
+    pub fn prog_time(&self) -> ProgTime {
+        self.prog_time
+    }
+
+    /// Allume ou éteint Prog Time, et règle son temps.
+    pub fn set_prog_time(&mut self, prog_time: ProgTime) -> Outcome {
+        let clean = |s: f32| if s.is_finite() { s.clamp(0.0, 3600.0) } else { 0.0 };
+        self.prog_time = ProgTime { on: prog_time.on, fade: clean(prog_time.fade), delay: clean(prog_time.delay) };
+        let ProgTime { on, fade, delay } = self.prog_time;
+        if on {
+            let delay = if delay > 0.0 { format!(", délai {delay} s") } else { String::new() };
+            Outcome::info(format!("Prog Time allumé : le programmer change en {fade} s{delay}, ou au temps propre de chaque paramètre"))
+        } else {
+            Outcome::info("Prog Time éteint : le programmer change tout de suite")
+        }
+    }
+
+    /// Temps joué en direct pour un paramètre : rien hors Prog Time.
+    fn live_time(&self, key: ParamKey) -> Option<(f32, f32)> {
+        if !self.prog_time.on {
+            return None;
+        }
+        let own = self.param_times.get(&key).copied().unwrap_or_default();
+        let (fade, delay) = (own.fade.unwrap_or(self.prog_time.fade), own.delay.unwrap_or(self.prog_time.delay));
+        (fade + delay > 0.0).then_some((fade, delay))
+    }
+
+    /// Envoie une valeur du programmer au moteur, en fondu en Prog Time.
+    fn send_attribute(&self, key: ParamKey, value: u16) {
+        self.send_programmer(match self.live_time(key) {
+            Some((fade, delay)) => EngineCommand::FadeAttribute { key, value: Some(value), fade, delay },
+            None => EngineCommand::SetAttribute { key, value },
+        });
+    }
+
+    /// Rend un paramètre à ce qui est sous le programmer, en fondu en Prog Time.
+    fn send_release(&self, key: ParamKey) {
+        self.send_programmer(match self.live_time(key) {
+            Some((fade, delay)) => EngineCommand::FadeAttribute { key, value: None, fade, delay },
+            None => EngineCommand::ReleaseAttribute(key),
+        });
+    }
+
     /// Presets appliqués dans le programmer (au moins une valeur en vient encore).
     pub fn programmer_presets(&self) -> std::collections::BTreeSet<(FeatureGroup, u32)> {
         self.origins.values().copied().collect()
@@ -329,7 +408,7 @@ impl Console {
         self.selection.clear();
         self.blind = false;
         self.stash = ProgrammerState::default();
-        self.clear_programmer();
+        self.clear_programmer_now();
         self.engine.send(EngineCommand::SetTempo(self.show.tempo));
         self.patch_changed();
         self.forget_oops();
@@ -393,14 +472,32 @@ impl Console {
         Ok(())
     }
 
+    /// Vide le programmer ; en Prog Time, ce qu'il tenait revient en fondu.
     fn clear_programmer(&mut self) {
+        let times: HashMap<ParamKey, (f32, f32)> =
+            self.programmer.keys().filter_map(|key| Some((*key, self.live_time(*key)?))).collect();
+        self.forget_programmer();
+        self.send_programmer(if times.is_empty() {
+            EngineCommand::ClearProgrammer
+        } else {
+            EngineCommand::ClearProgrammerTimed(times)
+        });
+    }
+
+    /// Vide le programmer tout de suite, sans Prog Time.
+    fn clear_programmer_now(&mut self) {
+        self.forget_programmer();
+        self.send_programmer(EngineCommand::ClearProgrammer);
+    }
+
+    fn forget_programmer(&mut self) {
         self.programmer.clear();
         self.origins.clear();
         self.released.clear();
         self.effects.clear();
+        self.param_times.clear();
         self.loaded_cue = None;
         self.effects_changed();
-        self.send_programmer(EngineCommand::ClearProgrammer);
     }
 
     /// Envoie au moteur une commande du programmer, sauf en blind : le programmer
@@ -418,6 +515,7 @@ impl Console {
             released: std::mem::take(&mut self.released),
             effects: std::mem::take(&mut self.effects),
             loaded_cue: self.loaded_cue.take(),
+            times: std::mem::take(&mut self.param_times),
         }
     }
 
@@ -429,6 +527,7 @@ impl Console {
             released: self.released.clone(),
             effects: self.effects.clone(),
             loaded_cue: self.loaded_cue,
+            times: self.param_times.clone(),
         }
     }
 
@@ -438,6 +537,7 @@ impl Console {
         self.released = state.released;
         self.effects = state.effects;
         self.loaded_cue = state.loaded_cue;
+        self.param_times = state.times;
     }
 
     /// En blind, le programmer en cours est le programmer blind.
@@ -472,7 +572,7 @@ impl Console {
         self.origins.remove(&key);
         self.released.remove(&key);
         self.programmer.insert(key, value);
-        self.send_programmer(EngineCommand::SetAttribute { key, value });
+        self.send_attribute(key, value);
         self.turn_off_companions(target, parameter, value);
     }
 
@@ -512,7 +612,7 @@ impl Console {
                 self.origins.remove(&key);
                 self.released.remove(&key);
                 self.programmer.remove(&key);
-                self.send_programmer(EngineCommand::ReleaseAttribute(key));
+                self.send_release(key);
             }
         }
     }
@@ -548,7 +648,7 @@ impl Console {
                 self.origins.remove(&key);
                 self.released.remove(&key);
                 self.programmer.remove(&key);
-                self.send_programmer(EngineCommand::ReleaseAttribute(key));
+                self.send_release(key);
             }
         }
     }
@@ -565,7 +665,7 @@ impl Console {
                 let key = ParamKey { fixture: target.fixture, parameter };
                 self.origins.remove(&key);
                 self.programmer.remove(&key);
-                self.send_programmer(EngineCommand::ReleaseAttribute(key));
+                self.send_release(key);
                 count += usize::from(self.released.insert(key));
             }
         }
@@ -590,18 +690,36 @@ impl Console {
 
     fn run(&mut self, command: Command) -> Result<Outcome, CommandError> {
         match command {
-            Command::Select { selection, attribute, value } => {
+            Command::Select { selection, attribute, value, fade, delay } => {
                 let mut message = String::new();
                 if let Some(selection) = selection {
                     self.execute_selection(&selection)?;
                     message = format!("{} sélectionnée(s)", plural(self.selection.len(), "cible"));
                 }
+                // Les temps d'abord : la valeur tapée sur la même ligne part avec eux.
+                let times = if fade.is_some() || delay.is_some() {
+                    let only = value.is_some().then_some(attribute.as_deref());
+                    Some(self.set_times(only, fade, delay)?)
+                } else {
+                    None
+                };
                 match (attribute, value) {
                     (None, Some(Value::Percent(percent))) => message = self.set_dimmer(percent)?,
                     (attribute, Some(value)) => message = self.set_attribute(attribute.as_deref(), value)?,
                     (_, None) => {}
                 }
+                if let Some(times) = times {
+                    message = if value.is_some() { format!("{message} ; {times}") } else { times };
+                }
                 Ok(Outcome::info(message))
+            }
+            Command::ProgTime { on, fade, delay } => {
+                let current = self.prog_time;
+                Ok(self.set_prog_time(ProgTime {
+                    on: on.unwrap_or(!current.on),
+                    fade: fade.unwrap_or(current.fade),
+                    delay: delay.unwrap_or(current.delay),
+                }))
             }
             Command::ApplyPreset(family, number) => self.apply_preset(family, number),
             Command::Store { object: Object::Group(number), name, .. } => self.store_group(number, name),
@@ -778,18 +896,56 @@ impl Console {
         Some(self.engine.snapshot().values.get(&key).copied().unwrap_or(parameter.default))
     }
 
+    /// `Fade` et `Delay` : temps propres, étalés dans l'ordre de sélection. `only` : les
+    /// paramètres de la valeur tapée sur la ligne (`None` dedans : le dimmer) ; sans, tous
+    /// ceux de la sélection.
+    fn set_times(&mut self, only: Option<Option<&str>>, fade: Option<Time>, delay: Option<Time>) -> Result<String, CommandError> {
+        if self.selection.is_empty() {
+            return invalid("aucune sélection pour ces temps");
+        }
+        let count = self.selection.len();
+        let mut touched = 0;
+        for (index, target) in self.selection.clone().into_iter().enumerate() {
+            let parameters: Vec<usize> = self
+                .show
+                .patch
+                .parameters_of(target)
+                .into_iter()
+                .filter(|(_, p)| only.is_none_or(|name| is_named(p, name)))
+                .map(|(i, _)| i)
+                .collect();
+            touched += usize::from(!parameters.is_empty());
+            for parameter in parameters {
+                let timing = self.param_times.entry(ParamKey { fixture: target.fixture, parameter }).or_default();
+                if let Some(fade) = fade {
+                    timing.fade = Some(fade.spread(index, count));
+                }
+                if let Some(delay) = delay {
+                    timing.delay = Some(delay.spread(index, count));
+                }
+            }
+        }
+        if touched == 0 {
+            return invalid("aucun paramètre de la sélection ne prend ces temps");
+        }
+        let mut parts = Vec::new();
+        if let Some(fade) = fade {
+            parts.push(format!("fondu {}", fade.describe()));
+        }
+        if let Some(delay) = delay {
+            parts.push(format!("délai {}", delay.describe()));
+        }
+        let live = if self.prog_time.on { "" } else { " (enregistrés avec la cue ; Prog Time pour les jouer en direct)" };
+        Ok(format!("Temps sur {} : {}{live}", plural(touched, "cible"), parts.join(", ")))
+    }
+
     /// `Attribute "Pan" At 50`, `At + 10` : un paramètre nommé (le dimmer sans nom) sur toute
     /// la sélection, à une valeur ou relatif à sa valeur en cours (programmer, sinon sortie).
     fn set_attribute(&mut self, name: Option<&str>, value: Value) -> Result<String, CommandError> {
         if self.selection.is_empty() {
             return invalid("aucune sélection");
         }
-        let wanted = |p: &Parameter| match name {
-            None => p.attribute == Attribute::Dimmer,
-            Some(name) => {
-                [p.base_name.as_str(), p.name.as_str(), &p.attribute.label()].iter().any(|n| n.eq_ignore_ascii_case(name))
-            }
-        };
+        let wanted = |p: &Parameter| is_named(p, name);
         // Cibles concernées, dans l'ordre de sélection : un éventail s'étale sur elles seules.
         let targets: Vec<(Target, Vec<usize>)> = self
             .selection
@@ -962,7 +1118,7 @@ impl Console {
                 }
                 if let Some(value) = preset.value_for(&self.show.patch, target.fixture, &parameter.name) {
                     let key = ParamKey { fixture: target.fixture, parameter: index };
-                    self.send_programmer(EngineCommand::SetAttribute { key, value });
+                    self.send_attribute(key, value);
                     self.programmer.insert(key, value);
                     self.origins.insert(key, (family, number));
                     any = true;
@@ -1765,6 +1921,63 @@ mod tests {
         let pans = [1u16, 2, 3].map(|f| dmx(&c, 10 + 14 * (f - 1)));
         assert_eq!(pans, [0, 255, 0]);
         assert!(c.execute("GrandMaster At 0 Thru 100").is_err());
+    }
+
+    /// `Delay 0 Thru 1` étale les délais dans l'ordre de sélection, sur le dimmer seul quand
+    /// une valeur est tapée sur la ligne ; Store les écrit dans la cue, At Cue les reprend.
+    #[test]
+    fn programmer_times_spread_and_are_stored_in_the_cue() {
+        let mut c = console();
+        run(&mut c, "Fixture 3 + 1 + 2");
+        let message = run(&mut c, "At 100 Delay 0 Thru 1").message;
+        assert!(message.starts_with("Dimmer à 100 % sur 3 cibles ; Temps sur 3 cibles : délai de 0 à 1 s"), "{message}");
+        assert!(message.contains("Prog Time pour les jouer en direct"), "{message}");
+        assert_eq!(dmx(&c, 2), 255, "sans Prog Time, la valeur part tout de suite");
+        let dimmer = |f| ParamKey { fixture: FixtureId(f), parameter: 1 };
+        let delay = |c: &Console, f| c.programmer_times().get(&dimmer(f)).and_then(|t| t.delay);
+        assert_eq!([3, 1, 2].map(|f| delay(&c, f)), [Some(0.0), Some(0.5), Some(1.0)]);
+        assert_eq!(c.programmer_times().len(), 3, "le dimmer seulement");
+        // Sans valeur sur la ligne : tous les paramètres de la sélection.
+        run(&mut c, "Fixture 4 Fade 3");
+        let mh6 = c.show.patch.get(FixtureId(4)).unwrap().mode().parameters.len();
+        assert_eq!(c.programmer_times().keys().filter(|k| k.fixture == FixtureId(4)).count(), mh6);
+
+        run(&mut c, "Store Cue 1");
+        let cue = &c.show.sequences[&1].cues[&CueNumber::whole(1)];
+        let stored = |f: u32| cue.param_times.get(&FixtureId(f)).and_then(|p| p.get("Dimmer")).and_then(|t| t.delay);
+        assert_eq!([3, 1, 2].map(stored), [Some(0.0), Some(0.5), Some(1.0)]);
+        assert!(!cue.param_times.contains_key(&FixtureId(4)), "la fixture 4 n'a aucune valeur : ses temps ne sont pas écrits");
+
+        run(&mut c, "ClearAll");
+        assert!(c.programmer_times().is_empty(), "Clear vide aussi les temps");
+        run(&mut c, "At Cue 1");
+        assert_eq!(delay(&c, 1), Some(0.5), "At Cue reprend les temps de la cue");
+    }
+
+    /// Prog Time : les valeurs partent à leur temps propre, sinon à celui de Prog Time, et
+    /// Clear ramène le programmer en fondu.
+    #[test]
+    fn prog_time_fades_the_programmer_live() {
+        let mut c = console();
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        assert!(run(&mut c, "ProgTime 0.6").message.starts_with("Prog Time allumé : le programmer change en 0.6 s"));
+        run(&mut c, "Fixture 1 + 2 At 100 Delay 0 Thru 0.4");
+        wait(250);
+        let (one, two) = (dmx(&c, 2), dmx(&c, 16));
+        assert!((40..230).contains(&one), "fixture 1 en plein fondu : {one}");
+        assert_eq!(two, 0, "fixture 2 encore dans son délai");
+        wait(900);
+        assert_eq!((dmx(&c, 2), dmx(&c, 16)), (255, 255));
+        run(&mut c, "Clear");
+        run(&mut c, "Clear");
+        wait(100);
+        let one = dmx(&c, 2);
+        assert!((40..250).contains(&one), "Clear en fondu : {one}");
+        wait(1000);
+        assert_eq!((dmx(&c, 2), dmx(&c, 16)), (0, 0));
+        assert_eq!(run(&mut c, "ProgTime").message, "Prog Time éteint : le programmer change tout de suite");
+        run(&mut c, "Fixture 1 At 50");
+        assert_eq!(dmx(&c, 2), 128, "hors Prog Time, tout de suite");
     }
 
     #[test]

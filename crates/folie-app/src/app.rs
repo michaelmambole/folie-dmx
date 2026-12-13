@@ -1452,6 +1452,34 @@ mod tests {
         assert!(!harness.state().snapshot.executors[&1].paused, "relancé");
     }
 
+    /// La touche Prog Time du Programmer, et les temps propres affichés à côté des valeurs.
+    #[test]
+    fn prog_time_key_and_programmer_times() {
+        let mut harness = patch_harness();
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 3);
+        harness.get_by_label("Aucune").click();
+        harness.run_steps(2);
+        command(&mut harness, "Fixture 1 Thru 3 At 100 Delay 0 Thru 1");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        harness.get_by_label("délai 0–1 s");
+        harness.get_by_label("Prog Time").click();
+        settle(&mut harness);
+        assert!(harness.state().console.prog_time().on, "allumé à la touche");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("prog-time.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        // Clear en Prog Time : la sortie redescend en fondu (2 s par défaut).
+        command(&mut harness, "ClearAll");
+        settle(&mut harness);
+        let fading = output(&harness, 2);
+        assert!(fading > 0 && fading < 255, "en plein fondu : {fading}");
+        harness.get_by_label("Prog Time").click();
+        settle(&mut harness);
+        assert!(!harness.state().console.prog_time().on, "éteint, même sans sélection");
+    }
+
     #[test]
     fn readdress_from_the_patch_table() {
         let mut harness = patch_harness();
@@ -2514,10 +2542,10 @@ mod tests {
         }
         harness.get_by_role_and_label(Role::TextInput, "Chercher").focus();
         harness.run_steps(1);
-        harness.get_by_role_and_label(Role::TextInput, "Chercher").type_text("fondu");
+        harness.get_by_role_and_label(Role::TextInput, "Chercher").type_text("arrête en fondu");
         harness.run_steps(2);
-        assert_eq!(harness.state().help.search, "fondu");
-        assert!(harness.query_by_label("Abréviations").is_none(), "section sans « fondu » cachée");
+        assert_eq!(harness.state().help.search, "arrête en fondu");
+        assert!(harness.query_by_label("Abréviations").is_none(), "section sans « arrête en fondu » cachée");
         if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
             let path = std::path::Path::new(&dir).join("aide.png");
             harness.render().expect("rendu").save(&path).expect("écriture de l'image");

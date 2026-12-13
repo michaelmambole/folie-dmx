@@ -54,6 +54,8 @@ La couleur du nom dit d'où vient la valeur :
 - **Retirer** (R) : le programmer lâche la sélection ; **Release** (Maj R) : voir plus bas.
 - **Park** : fige la sélection à ce qu'elle sort ; la touche devient **Unpark** quand
   toute la sélection est parquée.
+- **Prog Time** : les changements du programmer partent en fondu (voir plus bas). La touche
+  est ambre quand il est allumé ; à côté, son fondu et son délai.
 
 ### Donner des valeurs au clavier
 
@@ -97,6 +99,35 @@ par-dessus les executors.
 | `Clear` | vide la sélection ; une seconde fois, vide le programmer |
 | `ClearAll`, ou la touche **CLEAR** | vide la sélection et le programmer d'un coup |
 | touche **R**, ou **Retirer** | le programmer lâche la sélection, qui revient aux executors ou à ses valeurs par défaut |
+
+### Temps du programmer et Prog Time
+
+Chaque paramètre du programmer peut porter son propre **fondu** et son propre **délai**.
+Ils s'écrivent après la valeur, et s'étalent sur la sélection comme l'éventail :
+
+| Commande | Effet |
+|---|---|
+| `Fixture 1 Thru 6 At 100 Delay 0 Thru 1` | les six s'allument l'une après l'autre, sur 1 s |
+| `At 50 Fade 3` | fondu de 3 s pour cette valeur |
+| `Attribute "Pan" At 20 Fade 4 Delay 1` | pour le pan seul |
+| `Fixture 1 Thru 6 Delay 0 Thru 1` | sans valeur : pour tous les paramètres de la sélection, et les valeurs données ensuite |
+| `Delay 0 Thru 1 Thru 0` | aller-retour : le milieu attend le plus |
+
+Les temps s'affichent à droite de la barre (« délai 0–1 s »). Au **Store**, ils entrent dans
+la cue comme temps propres de chaque paramètre : ils se retrouvent et se retouchent dans la
+fenêtre Tracking. `At Cue 5` les recharge, `Update` réécrit ceux qui ont changé, `Clear`
+les efface.
+
+**Prog Time** les joue en direct. Allumé (touche **Prog Time**, ou `ProgTime`), chaque
+changement du programmer glisse de ce qui sort vers la nouvelle valeur, au temps propre du
+paramètre, sinon au fondu et au délai de Prog Time (2 s par défaut, `ProgTime 3` pour 3 s).
+Cela vaut pour les valeurs, les presets, Retirer, `At Cue` et `Clear`, qui ramène tout en
+douceur vers ce que jouent les executors. Highlight, Park et Blackout restent instantanés.
+`ProgTime Off` revient aux changements immédiats ; Folie redémarre toujours Prog Time
+éteint.
+
+Éteint, les temps restent dans le programmer et partent avec la cue, mais la scène change
+tout de suite.
 
 ### Release : enregistrer un « rien »
 

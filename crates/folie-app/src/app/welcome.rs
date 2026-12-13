@@ -50,6 +50,14 @@ impl FolieApp {
                 ui.add_space(4.0);
                 ui.label(RichText::new("Cliquez des fixtures dans la fenêtre Patch, ou tapez une commande :").color(theme::MUTED));
                 ui.label(RichText::new("Fixture 1 Thru 4 At 50").monospace().color(theme::PROGRAMMER));
+                // Prog Time reste à portée sans sélection : il agit aussi sur Clear.
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(((ui.available_width() - 300.0) / 2.0).max(0.0));
+                    if let Some(outcome) = crate::fixtures::prog_time_bar(ui, &mut self.console) {
+                        self.command_line.report(Ok(outcome));
+                    }
+                });
             } else {
                 ui.label(RichText::new("Commencez par patcher vos projecteurs").size(18.0).family(theme::medium()));
                 ui.add_space(4.0);

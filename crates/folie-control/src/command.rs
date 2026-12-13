@@ -21,6 +21,7 @@
 //! Copy Cue 3 At 5   Move Cue 3 At 2.5   Copy Cue 3 At 5 Tracking
 //! Oops   Highlight   Highlight Off   Next   Previous   All
 //! Pause   Pause Executor 3   Fixture 5 Park   Unpark   Unpark All   Speed 2 At 96
+//! Fixture 1 Thru 6 At 100 Delay 0 Thru 1   At 50 Fade 3   ProgTime   ProgTime 2   ProgTime Off
 //! ```
 //!
 //! Les mots-clés sont insensibles à la casse et s'abrègent tant qu'il n'y a
@@ -83,13 +84,15 @@ pub enum Keyword {
     Park,
     Unpark,
     Speed,
+    Delay,
+    ProgTime,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
 /// « fi », « p » et « b » restent Fixture, Preset et Back malgré Fix, Page et Block ;
 /// « gr » reste Group malgré GrandMaster, qui s'abrège « gm » ; « pa » reste Page malgré
-/// Pause et Park.
-pub(crate) const ALIASES: [(&str, Keyword); 12] = [
+/// Pause et Park ; « de » et « del » restent Delete malgré Delay.
+pub(crate) const ALIASES: [(&str, Keyword); 14] = [
     ("m", Keyword::Macro),
     ("g", Keyword::Group),
     ("gr", Keyword::Group),
@@ -102,9 +105,11 @@ pub(crate) const ALIASES: [(&str, Keyword); 12] = [
     ("pa", Keyword::Page),
     ("b", Keyword::Back),
     ("o", Keyword::Off),
+    ("de", Keyword::Delete),
+    ("del", Keyword::Delete),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 47] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 49] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -152,6 +157,8 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 47] = [
     ("park", Keyword::Park),
     ("unpark", Keyword::Unpark),
     ("speed", Keyword::Speed),
+    ("delay", Keyword::Delay),
+    ("progtime", Keyword::ProgTime),
 ];
 
 impl Keyword {
@@ -204,6 +211,8 @@ impl Keyword {
             Self::Park => "Park",
             Self::Unpark => "Unpark",
             Self::Speed => "Speed",
+            Self::Delay => "Delay",
+            Self::ProgTime => "ProgTime",
         }
     }
 
@@ -323,6 +332,34 @@ impl Value {
     }
 }
 
+/// `Fade 2`, `Delay 0 Thru 1`, `Delay 0 Thru 1 Thru 0` : un temps en secondes, ou des
+/// temps étalés sur la sélection dans l'ordre de sélection, comme l'éventail des valeurs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Time {
+    pub from: f32,
+    pub to: Option<f32>,
+    pub back: Option<f32>,
+}
+
+impl Time {
+    /// Temps de la cible `index` sur `count`.
+    pub fn spread(&self, index: usize, count: usize) -> f32 {
+        match self.to {
+            None => self.from,
+            Some(to) => Value::Fan { from: self.from, to, back: self.back }.spread(index, count).unwrap_or(self.from),
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        let s = |v: f32| format!("{v} s");
+        match (self.to, self.back) {
+            (None, _) => s(self.from),
+            (Some(to), None) => format!("de {} à {}", self.from, s(to)),
+            (Some(to), Some(back)) => format!("{} → {} → {}", self.from, to, s(back)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Object {
     Group(u32),
@@ -359,7 +396,9 @@ pub enum OscArg {
 pub enum Command {
     /// Sélection éventuellement suivie d'une valeur de dimmer : `Fixture 1 Thru 4 At 50`.
     /// Avec `Attribute "Pan"`, la valeur vise ce paramètre au lieu du dimmer.
-    Select { selection: Option<Selection>, attribute: Option<String>, value: Option<Value> },
+    /// `Fade` et `Delay` donnent aux paramètres visés leurs temps dans le programmer :
+    /// ceux de la valeur tapée sur la ligne, sinon tous ceux de la sélection.
+    Select { selection: Option<Selection>, attribute: Option<String>, value: Option<Value>, fade: Option<Time>, delay: Option<Time> },
     ApplyPreset(FeatureGroup, u32),
     Store { object: Object, name: Option<String>, fade: Option<f32> },
     Label { object: Object, name: String },
@@ -437,6 +476,9 @@ pub enum Command {
     UnparkAll,
     /// `Speed 2 At 96` : tempo d'un master de vitesse, en BPM.
     SpeedMaster(usize, f32),
+    /// `ProgTime` bascule, `ProgTime Off` l'éteint, `ProgTime 2` l'allume avec un fondu de
+    /// 2 s (`ProgTime 2 Delay 1` : et un délai).
+    ProgTime { on: Option<bool>, fade: Option<f32>, delay: Option<f32> },
 }
 
 struct Parser {
@@ -623,6 +665,28 @@ impl Parser {
         Ok(Value::Percent(percent))
     }
 
+    /// `2`, `0 Thru 1`, `0 Thru 1 Thru 0` : des secondes.
+    fn time(&mut self) -> Result<Time, SyntaxError> {
+        let from = self.seconds()?;
+        let to = if self.eat(Keyword::Thru) { Some(self.seconds()?) } else { None };
+        let back = if to.is_some() && self.eat(Keyword::Thru) { Some(self.seconds()?) } else { None };
+        Ok(Time { from, to, back })
+    }
+
+    /// `Fade …` et `Delay …`, dans n'importe quel ordre.
+    fn times(&mut self) -> Result<(Option<Time>, Option<Time>), SyntaxError> {
+        let (mut fade, mut delay) = (None, None);
+        loop {
+            if self.eat(Keyword::Fade) {
+                fade = Some(self.time()?);
+            } else if self.eat(Keyword::Delay) {
+                delay = Some(self.time()?);
+            } else {
+                return Ok((fade, delay));
+            }
+        }
+    }
+
     /// Un niveau absolu : 0 à 100, ou Full.
     fn level(&mut self) -> Result<f32, SyntaxError> {
         if self.eat(Keyword::Full) {
@@ -720,6 +784,20 @@ impl Parser {
             Some(Token::Keyword(Keyword::Effect)) => {
                 self.position += 1;
                 Command::ApplyEffect(self.integer("numéro d'effet")?)
+            }
+            Some(Token::Keyword(Keyword::ProgTime)) => {
+                self.position += 1;
+                if self.eat(Keyword::Off) {
+                    Command::ProgTime { on: Some(false), fade: None, delay: None }
+                } else {
+                    let fade = match self.peek() {
+                        Some(Token::Number(_)) => Some(self.seconds()?),
+                        _ => None,
+                    };
+                    let delay = if self.eat(Keyword::Delay) { Some(self.seconds()?) } else { None };
+                    let on = (fade.is_some() || delay.is_some()).then_some(true);
+                    Command::ProgTime { on, fade, delay }
+                }
             }
             Some(Token::Keyword(Keyword::Tempo)) => {
                 self.position += 1;
@@ -953,14 +1031,15 @@ impl Parser {
                     return self.end(Command::LoadCue { selection, executor, cue, tracking });
                 }
                 let value = if self.eat(Keyword::At) { Some(self.value()?) } else { None };
-                if selection.is_none() && value.is_none() {
+                let (fade, delay) = self.times()?;
+                if selection.is_none() && value.is_none() && fade.is_none() && delay.is_none() {
                     return Err(SyntaxError(match self.peek() {
                         Some(Token::Number(_)) => "un numéro seul ne suffit pas : Fixture 1, Group 2…".into(),
                         Some(other) => format!("commande inattendue : {other:?}"),
                         None => "commande vide".into(),
                     }));
                 }
-                Command::Select { selection, attribute, value }
+                Command::Select { selection, attribute, value, fade, delay }
             }
         };
         self.end(command)
@@ -1038,6 +1117,8 @@ mod tests {
         assert_eq!(parse("grandm at full").unwrap(), Command::GrandMaster(Value::Percent(100.0)));
         assert_eq!(parse("gm at 50").unwrap(), Command::GrandMaster(Value::Percent(50.0)));
         assert!(matches!(parse("gr 2").unwrap(), Command::Select { .. }), "gr reste Group");
+        assert!(matches!(parse("de cue 3").unwrap(), Command::Delete(_)), "de reste Delete");
+        assert!(matches!(parse("del cue 3").unwrap(), Command::Delete(_)), "del aussi");
         assert_eq!(parse("GrandMaster At - 10").unwrap(), Command::GrandMaster(Value::Relative(-10.0)));
         assert!(parse("GrandMaster 80").is_err());
         assert!(parse("GrandMaster At 120").is_err());
@@ -1157,6 +1238,22 @@ mod tests {
         assert_eq!(parse("Fixture 5 Unpark"), Ok(Command::Unpark(five())));
         assert_eq!(parse("Unpark All"), Ok(Command::UnparkAll));
         assert!(parse("Park 3").is_err());
+        // Temps du programmer, et Prog Time.
+        let time = |from, to: Option<f32>| Some(Time { from, to, back: None });
+        assert_eq!(
+            parse("Fixture 5 At 100 Delay 0 Thru 1 Fade 2"),
+            Ok(Command::Select { selection: five(), attribute: None, value: Some(Value::Percent(100.0)), fade: time(2.0, None), delay: time(0.0, Some(1.0)) })
+        );
+        assert_eq!(
+            parse("Fixture 5 Delay 0 Thru 1"),
+            Ok(Command::Select { selection: five(), attribute: None, value: None, fade: None, delay: time(0.0, Some(1.0)) })
+        );
+        assert!(matches!(parse("Fade 1,5"), Ok(Command::Select { selection: None, fade: Some(Time { from: 1.5, .. }), .. })));
+        assert!(matches!(parse("Delay 0 Thru 1 Thru 0"), Ok(Command::Select { delay: Some(Time { back: Some(0.0), .. }), .. })));
+        assert!(parse("Fixture 5 Delay").is_err());
+        assert_eq!(parse("ProgTime"), Ok(Command::ProgTime { on: None, fade: None, delay: None }));
+        assert_eq!(parse("ProgTime Off"), Ok(Command::ProgTime { on: Some(false), fade: None, delay: None }));
+        assert_eq!(parse("prog 2 delay 1"), Ok(Command::ProgTime { on: Some(true), fade: Some(2.0), delay: Some(1.0) }));
         assert!(parse("Tempo 0").is_err());
         assert!(parse("e 1").unwrap_err().0.contains("ambigu"), "Effect ou Executor");
     }
