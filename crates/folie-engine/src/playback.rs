@@ -57,6 +57,21 @@ pub enum FaderMode {
     Crossfade,
 }
 
+impl FaderMode {
+    /// Position d'un fader qui vient de prendre cette fonction : Master en haut,
+    /// Vitesse au milieu (vitesse normale), Temp et Crossfade en bas.
+    pub fn rest_level(self) -> f32 {
+        match self {
+            Self::Master => 1.0,
+            Self::Speed => 0.5,
+            Self::Temp | Self::Crossfade => 0.0,
+        }
+    }
+}
+
+/// Faders qu'un executor peut avoir en plus du principal.
+pub const EXTRA_FADERS: usize = 2;
+
 /// Ordre dans lequel un chenillard parcourt ses cues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChaserDirection {
@@ -96,6 +111,11 @@ pub struct PlaybackOptions {
     /// Fader à 0 : l'executor s'éteint.
     pub auto_stop: bool,
     pub fader: FaderMode,
+    /// Faders en plus du principal, chacun avec sa fonction (jamais deux fois la même).
+    pub extra_faders: [Option<FaderMode>; EXTRA_FADERS],
+    /// Le fader d'intensité mène aussi le reste : couleur, position… glissent depuis ce
+    /// qu'il y a dessous à mesure qu'on le monte.
+    pub fade_all: bool,
     /// Durée de l'extinction (Off), en secondes.
     pub off_time: f32,
     /// Durée du Back ; `None` : le fondu de la cue visée.
@@ -124,6 +144,8 @@ impl Default for PlaybackOptions {
             auto_start: false,
             auto_stop: false,
             fader: FaderMode::Master,
+            extra_faders: [None; EXTRA_FADERS],
+            fade_all: false,
             off_time: 0.0,
             back_time: None,
             priority: 0,
@@ -170,6 +192,8 @@ pub struct ExecutorStatus {
     pub progress: f32,
     /// Niveau du fader, de 0 à 1.
     pub level: f32,
+    /// Niveaux des faders en plus du principal, dans l'ordre des options.
+    pub extra_levels: [f32; EXTRA_FADERS],
     pub cue_count: usize,
     /// Touche Flash maintenue : pleine intensité, quel que soit le fader.
     pub flashing: bool,
@@ -208,6 +232,8 @@ pub(crate) struct Playback {
     /// Temps propres des paramètres pour la transition en cours.
     times: HashMap<ParamKey, (f32, f32)>,
     pub(crate) level: f32,
+    /// Faders en plus du principal.
+    pub(crate) extra_levels: [f32; EXTRA_FADERS],
     /// Ordre de déclenchement : en LTP, le dernier executor lancé gagne.
     pub(crate) activated: u64,
     pub(crate) flashing: bool,
@@ -243,6 +269,7 @@ impl Playback {
             delay: 0.0,
             times: HashMap::new(),
             level: 1.0,
+            extra_levels: [0.0; EXTRA_FADERS],
             activated: 0,
             flashing: false,
             swopping: false,
@@ -283,9 +310,31 @@ impl Playback {
         }
     }
 
-    /// Niveau effectif de l'intensité : pleine pendant un flash, ou si le fader ne la dose pas.
+    /// Change les options ; un fader en plus qui change de fonction prend sa position de repos.
+    pub(crate) fn set_options(&mut self, options: PlaybackOptions) {
+        for (i, function) in options.extra_faders.iter().enumerate() {
+            if *function != self.options.extra_faders[i] {
+                self.extra_levels[i] = function.map_or(0.0, FaderMode::rest_level);
+            }
+        }
+        self.options = options;
+    }
+
+    /// Niveau du fader qui a cette fonction, s'il y en a un.
+    pub(crate) fn fader_level(&self, mode: FaderMode) -> Option<f32> {
+        if self.options.fader == mode {
+            return Some(self.level);
+        }
+        self.options.extra_faders.iter().zip(self.extra_levels).find(|(f, _)| **f == Some(mode)).map(|(_, l)| l)
+    }
+
+    /// Niveau effectif de l'intensité : pleine pendant un flash ; sinon le produit des faders
+    /// qui la dosent (Master, Temp), pleine s'il n'y en a aucun.
     pub(crate) fn intensity_level(&self) -> f32 {
-        if self.flashing || matches!(self.options.fader, FaderMode::Speed | FaderMode::Crossfade) { 1.0 } else { self.level }
+        if self.flashing {
+            return 1.0;
+        }
+        [FaderMode::Master, FaderMode::Temp].into_iter().filter_map(|m| self.fader_level(m)).product()
     }
 
     /// Cue de départ quand on rallume l'executor, selon le mode de reprise.
@@ -357,7 +406,7 @@ impl Playback {
 
     /// Multiplicateur de vitesse des effets : seul le fader « Vitesse » le change.
     pub(crate) fn effect_speed(&self) -> f64 {
-        if self.options.fader == FaderMode::Speed { self.level as f64 * 2.0 } else { 1.0 }
+        self.fader_level(FaderMode::Speed).map_or(1.0, |l| l as f64 * 2.0)
     }
 
     /// Avancement, de 0 à 1, d'un fondu de `fade` secondes après `delay` secondes.
@@ -571,6 +620,7 @@ impl Playback {
             cue: self.cue,
             progress: self.progress(now),
             level: self.level,
+            extra_levels: self.extra_levels,
             cue_count: cues.len(),
             flashing: self.flashing,
             delay: self.delay,

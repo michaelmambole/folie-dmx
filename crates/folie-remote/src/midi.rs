@@ -74,7 +74,12 @@ fn note_name(note: u8) -> String {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Target {
-    Fader { slot: u32 },
+    /// `fader` : 1 le principal, 2 et 3 ceux en plus de l'executor.
+    Fader {
+        slot: u32,
+        #[serde(default = "main_fader", skip_serializing_if = "is_main_fader")]
+        fader: u32,
+    },
     Press { slot: u32 },
     Go { slot: u32 },
     Back { slot: u32 },
@@ -94,10 +99,24 @@ pub enum Target {
     Command { line: String },
 }
 
+fn main_fader() -> u32 {
+    1
+}
+
+fn is_main_fader(fader: &u32) -> bool {
+    *fader == 1
+}
+
 impl Target {
+    /// Fader principal de la place.
+    pub fn fader(slot: u32) -> Self {
+        Self::Fader { slot, fader: 1 }
+    }
+
     pub fn label(&self) -> String {
         match self {
-            Self::Fader { slot } => format!("Fader de l'executor {slot}"),
+            Self::Fader { slot, fader: 1 } => format!("Fader de l'executor {slot}"),
+            Self::Fader { slot, fader } => format!("Fader {fader} de l'executor {slot}"),
             Self::Press { slot } => format!("Touche de l'executor {slot}"),
             Self::Go { slot } => format!("Go executor {slot}"),
             Self::Back { slot } => format!("Back executor {slot}"),
@@ -119,7 +138,7 @@ impl Target {
     /// Place d'executor visée, pour les cibles qui en ont une.
     pub fn slot(&self) -> Option<u32> {
         match self {
-            Self::Fader { slot } | Self::Press { slot } | Self::Go { slot } | Self::Back { slot } | Self::Off { slot } | Self::Flash { slot } => {
+            Self::Fader { slot, .. } | Self::Press { slot } | Self::Go { slot } | Self::Back { slot } | Self::Off { slot } | Self::Flash { slot } => {
                 Some(*slot)
             }
             _ => None,
@@ -227,11 +246,11 @@ pub fn profiles() -> Vec<Profile> {
     let mut minilab = Vec::new();
     // Faders 1 à 4 : executors 1 à 4.
     for (slot, number) in (1..).zip([82, 83, 85, 17]) {
-        minilab.push(Mapping { control: cc(number), target: Target::Fader { slot } });
+        minilab.push(Mapping { control: cc(number), target: Target::fader(slot) });
     }
     // Encodeurs 1 à 6 : faders des executors 5 à 10 (les 7 et 8 restent libres).
     for (slot, number) in (5..).zip([74, 71, 76, 77, 93, 18]) {
-        minilab.push(Mapping { control: cc(number), target: Target::Fader { slot } });
+        minilab.push(Mapping { control: cc(number), target: Target::fader(slot) });
     }
     // Encodeur principal (tourné) : les pages d'executors.
     minilab.push(Mapping { control: cc(114), target: Target::PageEncoder });
@@ -283,7 +302,7 @@ fn action_for(target: &Target, value: f32, console: &Console) -> Option<Action> 
         return (step != 0).then_some(Action::Page { page: page.max(1) as u32 });
     }
     Some(match target {
-        Target::Fader { slot } => Action::Fader { executor: exec(*slot), level: value },
+        Target::Fader { slot, fader } => Action::Fader { executor: exec(*slot), level: value, fader: *fader },
         Target::Flash { slot } => Action::Flash { executor: exec(*slot), pressed },
         Target::GrandMaster => Action::GrandMaster { level: value },
         _ if !pressed => return None,
@@ -621,9 +640,13 @@ pub fn feedback(mappings: &[Mapping], console: &Console, snapshot: &Snapshot) ->
     let mut out: Vec<(Control, u8, Option<[u8; 3]>)> = Vec::new();
     for mapping in mappings {
         let (value, color) = match &mapping.target {
-            Target::Fader { slot } => {
+            Target::Fader { slot, fader } => {
                 let status = snapshot.executors.get(&console.executor_at(*slot));
-                ((status.map_or(1.0, |s| s.level).clamp(0.0, 1.0) * 127.0).round() as u8, None)
+                let level = match fader {
+                    1 => status.map_or(1.0, |s| s.level),
+                    n => status.and_then(|s| s.extra_levels.get(*n as usize - 2).copied()).unwrap_or(0.0),
+                };
+                ((level.clamp(0.0, 1.0) * 127.0).round() as u8, None)
             }
             Target::Blackout => (if snapshot.blackout { 127 } else { 0 }, None),
             Target::GrandMaster => ((snapshot.grand_master.clamp(0.0, 1.0) * 127.0).round() as u8, None),
@@ -737,7 +760,7 @@ mod tests {
         let minilab = &profiles()[0];
         assert_eq!(minilab.mappings.len(), 4 + 6 + 1 + 8 + 8 + 7);
         assert_eq!(minilab.mappings[27], Mapping { control: Control::Note { channel: 0, number: 48 }, target: Target::Press { slot: 11 } });
-        assert_eq!(minilab.mappings[0], Mapping { control: Control::Cc { channel: 0, number: 82 }, target: Target::Fader { slot: 1 } });
+        assert_eq!(minilab.mappings[0], Mapping { control: Control::Cc { channel: 0, number: 82 }, target: Target::fader(1) });
         assert_eq!(minilab.mappings[10], Mapping { control: Control::Cc { channel: 0, number: 114 }, target: Target::PageEncoder });
         assert_eq!(minilab.mappings[11].control, Control::Note { channel: 9, number: 36 }, "pad 1, canal 10");
     }
@@ -764,7 +787,7 @@ mod tests {
         let settings = MidiSettings {
             enabled: true,
             mappings: vec![
-                Mapping { control: Control::Cc { channel: 0, number: 7 }, target: Target::Fader { slot: 1 } },
+                Mapping { control: Control::Cc { channel: 0, number: 7 }, target: Target::fader(1) },
                 Mapping { control: Control::Note { channel: 9, number: 36 }, target: Target::Command { line: "Go Executor 3".into() } },
             ],
             ..Default::default()

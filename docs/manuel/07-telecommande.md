@@ -55,6 +55,7 @@ Puis **Activer l'OSC**.
 | Adresse | Effet |
 |---|---|
 | `/folie/exec/3/fader 0.75` | fader de la place 3 de la page en cours (0 à 1) ; `/folie/exec/2.5/…` : page 2, place 5 |
+| `/folie/exec/3/fader2 0.5`, `fader3` | les faders en plus de l'executor (ses options) |
 | `/folie/exec/3/go`, `back`, `off`, `press` | touches de l'executor (une valeur 0, le relâchement, est ignorée) |
 | `/folie/exec/3/flash 1` puis `0` | Flash enfoncé, relâché |
 | `/folie/go`, `/folie/back` | GO principal, sur l'executor sélectionné |
@@ -70,7 +71,8 @@ Puis **Activer l'OSC**.
 
 ### État renvoyé
 
-Folie renvoie au client : `/folie/exec/N/fader`, `/folie/exec/N/name`,
+Folie renvoie au client : `/folie/exec/N/fader` (et `fader2`, `fader3` pour un executor
+qui en a), `/folie/exec/N/name`,
 `/folie/exec/N/cue`, `/folie/exec/N/on` (N : place 1 à 20 de la page en cours),
 `/folie/page`, `/folie/page/name`, `/folie/blackout`, `/folie/blind`, `/folie/tempo`.
 
@@ -122,7 +124,8 @@ encodeurs pilotent les executors.
 associé. Choisissez ensuite l'action :
 
 - pour un executor de la page affichée : **Fader**, **Touche**, **Go**, **Back**,
-  **Off** ou **Flash** ;
+  **Off** ou **Flash** ; pour un fader, son numéro : 1 le principal, 2 et 3 les faders
+  en plus de l'executor ;
 - **Go** et **Back** de l'executor sélectionné ;
 - **Tout éteindre** ;
 - **Page suivante**, **Page précédente**, ou **Page (encodeur)** ;

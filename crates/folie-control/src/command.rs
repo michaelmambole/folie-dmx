@@ -93,6 +93,7 @@ pub enum Keyword {
     Wings,
     Step,
     Transition,
+    Fader,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
@@ -122,7 +123,7 @@ pub(crate) const ALIASES: [(&str, Keyword); 18] = [
     ("tr", Keyword::Tracking),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 53] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 54] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -176,6 +177,7 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 53] = [
     ("wings", Keyword::Wings),
     ("step", Keyword::Step),
     ("transition", Keyword::Transition),
+    ("fader", Keyword::Fader),
 ];
 
 impl Keyword {
@@ -234,6 +236,7 @@ impl Keyword {
             Self::Wings => "Wings",
             Self::Step => "Step",
             Self::Transition => "Transition",
+            Self::Fader => "Fader",
         }
     }
 
@@ -440,6 +443,8 @@ pub enum Command {
     SelectExecutor(ExecutorRef),
     /// Fader d'un executor, en pourcentage.
     SetFader(ExecutorRef, f32),
+    /// Un des faders d'un executor (1 : le principal, 2 et 3 : ceux en plus), en pourcentage.
+    SetExecutorFader(ExecutorRef, u32, f32),
     /// Lance un effet modèle sur la sélection.
     ApplyEffect(u32),
     SetTempo(f32),
@@ -1050,7 +1055,19 @@ impl Parser {
             Some(Token::Keyword(Keyword::Executor)) => {
                 self.position += 1;
                 let executor = self.executor_ref()?;
-                if self.eat(Keyword::At) {
+                if self.eat(Keyword::Fader) {
+                    let fader = self.integer("numéro de fader")?;
+                    if !self.eat(Keyword::At) {
+                        return Err(SyntaxError("Executor 3 Fader 2 At 50 attendu".into()));
+                    }
+                    let Value::Percent(p) = self.value()? else {
+                        return Err(SyntaxError("niveau de fader absolu attendu : Executor 3 Fader 2 At 50".into()));
+                    };
+                    match fader {
+                        1 => Command::SetFader(executor, p),
+                        n => Command::SetExecutorFader(executor, n, p),
+                    }
+                } else if self.eat(Keyword::At) {
                     let Value::Percent(p) = self.value()? else {
                         return Err(SyntaxError("niveau de fader absolu attendu : Executor 3 At 50".into()));
                     };
@@ -1290,6 +1307,9 @@ mod tests {
         assert_eq!(parse("Goto Cue 2.5"), Ok(Command::Goto(cue("2.5"))));
         assert_eq!(parse("Executor 4"), Ok(Command::SelectExecutor(here(4))));
         assert_eq!(parse("Exec 4 At 75"), Ok(Command::SetFader(here(4), 75.0)));
+        assert_eq!(parse("Exec 4 Fader 2 At 30"), Ok(Command::SetExecutorFader(here(4), 2, 30.0)));
+        assert_eq!(parse("Exec 4 Fader 1 At 30"), Ok(Command::SetFader(here(4), 30.0)));
+        assert!(parse("Exec 4 Fader 2").is_err());
         assert_eq!(
             parse(r#"Store Cue 3 Fade 4 "Entrée""#),
             Ok(Command::Store { object: Object::Cue(Some(cue("3"))), name: Some("Entrée".into()), fade: Some(4.0) })

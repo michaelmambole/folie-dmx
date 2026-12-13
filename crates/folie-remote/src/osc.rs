@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! /folie/exec/3/fader 0.75     fader de la place 3 de la page en cours (0 à 1)
+//! /folie/exec/3/fader2 0.5     son deuxième fader (un fader en plus), fader3 le troisième
 //! /folie/exec/2.5/go           executor 5 de la page 2 ; aussi back, off, press
 //! /folie/exec/3/flash 1        Flash enfoncé (1) ou relâché (0)
 //! /folie/go   /folie/back      executor sélectionné
@@ -13,7 +14,7 @@
 //!
 //! Une touche (go, back, off, press…) agit à l'appui : une valeur nulle (le relâchement
 //! d'un bouton TouchOSC) est ignorée. Les clients reçoivent en retour, sur leur port de
-//! retour, les mêmes adresses : `/folie/exec/N/fader`, `/name`, `/cue`, `/on`, et
+//! retour, les mêmes adresses : `/folie/exec/N/fader` (et `fader2`, `fader3`), `/name`, `/cue`, `/on`, et
 //! `/folie/page`, `/folie/page/name`, `/folie/blackout`, `/folie/gm`.
 //!
 //! Reaper (surface de contrôle OSC, fichier « Default ») annonce le marqueur qu'il vient de
@@ -86,7 +87,8 @@ enum Command {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Key {
-    Fader(f32),
+    /// Numéro du fader (1 : le principal) et niveau.
+    Fader(u32, f32),
     Go,
     Back,
     Off,
@@ -104,7 +106,9 @@ fn parse(message: &OscMessage) -> Option<Command> {
         ["folie", "exec", n, what] => {
             let executor = executor_ref(n)?;
             let key = match *what {
-                "fader" => Key::Fader(number(arg)?.clamp(0.0, 1.0)),
+                "fader" => Key::Fader(1, number(arg)?.clamp(0.0, 1.0)),
+                "fader2" => Key::Fader(2, number(arg)?.clamp(0.0, 1.0)),
+                "fader3" => Key::Fader(3, number(arg)?.clamp(0.0, 1.0)),
                 "flash" => Key::Flash(pressed),
                 "go" if pressed => Key::Go,
                 "back" if pressed => Key::Back,
@@ -151,7 +155,7 @@ impl Command {
             Self::Exec { executor, key } => {
                 let executor = console.resolve_executor(executor);
                 match key {
-                    Key::Fader(level) => Action::Fader { executor, level },
+                    Key::Fader(fader, level) => Action::Fader { executor, level, fader },
                     Key::Go => Action::Go { executor: Some(executor) },
                     Key::Back => Action::Back { executor: Some(executor) },
                     Key::Off => Action::Off { executor },
@@ -385,6 +389,10 @@ fn feedback(console: &Console, snapshot: &Snapshot) -> Vec<(String, OscType)> {
         let base = format!("/folie/exec/{slot}");
         if slot <= FADER_SLOTS {
             out.push((format!("{base}/fader"), OscType::Float(status.map_or(1.0, |s| s.level))));
+            let extras = console.executor(id).map_or(0, |(x, _)| x.options.extras().count());
+            for i in 0..extras {
+                out.push((format!("{base}/fader{}", i + 2), OscType::Float(status.map_or(0.0, |s| s.extra_levels[i]))));
+            }
         }
         out.push((format!("{base}/name"), OscType::String(name)));
         out.push((format!("{base}/cue"), OscType::String(cue)));
@@ -413,7 +421,11 @@ mod tests {
         let exec = |page, slot| ExecutorRef { page, slot };
         assert_eq!(
             parse(&message("/folie/exec/3/fader", vec![OscType::Float(1.5)])),
-            Some(Command::Exec { executor: exec(None, 3), key: Key::Fader(1.0) })
+            Some(Command::Exec { executor: exec(None, 3), key: Key::Fader(1, 1.0) })
+        );
+        assert_eq!(
+            parse(&message("/folie/exec/3/fader2", vec![OscType::Float(0.25)])),
+            Some(Command::Exec { executor: exec(None, 3), key: Key::Fader(2, 0.25) })
         );
         assert_eq!(
             parse(&message("/folie/exec/2.5/go", vec![])),

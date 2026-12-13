@@ -420,6 +420,9 @@ impl RestartMode {
     }
 }
 
+/// Faders qu'un executor peut avoir en plus du principal.
+pub const MAX_EXTRA_FADERS: usize = 2;
+
 /// Options de fonctionnement d'un executor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ExecutorOptions {
@@ -430,6 +433,13 @@ pub struct ExecutorOptions {
     /// Fader à 0 : l'executor s'éteint.
     pub auto_stop: bool,
     pub fader: FaderFunction,
+    /// Faders en plus du principal, chacun avec sa fonction : la carte de l'executor
+    /// s'élargit d'autant. Jamais deux fois la même fonction.
+    pub extra_faders: [Option<FaderFunction>; MAX_EXTRA_FADERS],
+    /// Le fader qui dose l'intensité (Master, Temp) mène aussi le reste : fader en bas,
+    /// couleur, position… gardent ce qu'il y a dessous et glissent vers celles de l'executor
+    /// quand on le monte.
+    pub fade_all: bool,
     /// Durée de l'extinction, en secondes (0 = instantanée).
     pub off_time: f32,
     /// Durée du Back ; `None` : le fondu de la cue visée.
@@ -466,6 +476,8 @@ impl Default for ExecutorOptions {
             auto_start: false,
             auto_stop: false,
             fader: FaderFunction::Master,
+            extra_faders: [None; MAX_EXTRA_FADERS],
+            fade_all: false,
             off_time: 0.0,
             back_time: None,
             priority: Priority::Normal,
@@ -481,6 +493,34 @@ impl Default for ExecutorOptions {
             color: None,
             speed_master: None,
         }
+    }
+}
+
+impl ExecutorOptions {
+    /// Fonctions des faders en plus du principal, dans l'ordre.
+    pub fn extras(&self) -> impl Iterator<Item = FaderFunction> + '_ {
+        self.extra_faders.iter().flatten().copied()
+    }
+
+    /// Nombre de faders, donc de places que la carte occupe.
+    pub fn width(&self) -> usize {
+        1 + self.extras().count()
+    }
+
+    /// Fonctions de faders sans doublon, tassées à gauche : celle du principal et une
+    /// fonction déjà prise disparaissent.
+    pub fn normalize_faders(&mut self) {
+        let mut seen = vec![self.fader];
+        let mut kept = [None; MAX_EXTRA_FADERS];
+        let mut n = 0;
+        for function in self.extra_faders.iter().flatten() {
+            if !seen.contains(function) {
+                seen.push(*function);
+                kept[n] = Some(*function);
+                n += 1;
+            }
+        }
+        self.extra_faders = kept;
     }
 }
 

@@ -22,7 +22,7 @@ pub struct MidiView {
 /// Les cibles proposées, avec leur nom dans le menu.
 fn target_kinds() -> Vec<(&'static str, Target)> {
     vec![
-        ("Fader d'executor", Target::Fader { slot: 1 }),
+        ("Fader d'executor", Target::fader(1)),
         ("Touche d'executor", Target::Press { slot: 1 }),
         ("Go d'executor", Target::Go { slot: 1 }),
         ("Back d'executor", Target::Back { slot: 1 }),
@@ -95,7 +95,7 @@ impl FolieApp {
         {
             match learning.and_then(|i| self.midi_settings.mappings.get_mut(i)) {
                 Some(mapping) => mapping.control = control,
-                None => self.midi_settings.mappings.push(Mapping { control, target: Target::Fader { slot: 1 } }),
+                None => self.midi_settings.mappings.push(Mapping { control, target: Target::fader(1) }),
             }
             self.midi_mappings_changed();
         }
@@ -331,6 +331,10 @@ fn target_editor(ui: &mut egui::Ui, target: &mut Target, row: usize) -> bool {
             .on_hover_text("Place sur la page d'executors affichée");
     }
     match target {
+        Target::Fader { fader, .. } => {
+            ui.add(egui::DragValue::new(fader).range(1..=3).prefix("fader "))
+                .on_hover_text("1 : le fader principal ; 2 et 3 : les faders en plus de l'executor (ses options)");
+        }
         Target::Group { number } => {
             ui.add(egui::DragValue::new(number).range(1..=9999)).on_hover_text("Numéro du groupe");
         }
@@ -345,7 +349,7 @@ fn target_editor(ui: &mut egui::Ui, target: &mut Target, row: usize) -> bool {
 
 fn slot_mut(target: &mut Target) -> Option<&mut u32> {
     match target {
-        Target::Fader { slot } | Target::Press { slot } | Target::Go { slot } | Target::Back { slot } | Target::Off { slot } | Target::Flash { slot } => {
+        Target::Fader { slot, .. } | Target::Press { slot } | Target::Go { slot } | Target::Back { slot } | Target::Off { slot } | Target::Flash { slot } => {
             Some(slot)
         }
         _ => None,

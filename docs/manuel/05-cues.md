@@ -98,7 +98,7 @@ compte à rebours (« DANS 9.5 S », « suite dans 9.5 s »).
 La fenêtre **Executors** (Cmd 6 / Ctrl 6) montre une **page** d'executors : 20 places, 1 à 10
 avec un fader, 11 à 20 en boutons. Il y a 99 pages.
 
-![La fenêtre Executors : la séquence du spectacle, un chenillard, un effet, un Flash et une macro.](captures/executors.png){width=100%}
+![La fenêtre Executors : la séquence du spectacle, un chenillard, un effet avec son fader Vitesse, un Flash et une macro.](captures/executors.png){width=100%}
 
 Chaque carte montre : le numéro et le nom, le mode, la cue en cours (en grand) et la
 suivante, une barre de progression (ou le pas du chenillard), le fader et ses touches.
@@ -126,6 +126,7 @@ Tracking, ou en tapant `Executor 3` (`Executor 2.5` : page 2, place 5).
 | `Go Executor 2` | sur l'executor 2 de la page en cours, sans changer la sélection ; de même `Back Executor 2`, `Off Executor 2` |
 | `Goto Cue 5` | va à la cue 5 |
 | `Executor 3 At 50` | fader de l'executor 3 à 50 % |
+| `Executor 3 Fader 2 At 50` | son deuxième fader (un fader en plus) à 50 % ; `Fader 3` : le troisième |
 | `Off All` | éteint tout, sauf les executors protégés |
 | `Assert` | l'executor sélectionné reprend la main sur ce qu'il tient (`Assert Executor 3`) |
 | `Pause` | fige l'executor sélectionné ; `Pause` ou `Go` le relance (`Pause Executor 3`) |
@@ -163,6 +164,22 @@ suivante. Back, Off ou Goto lèvent la pause et partent de ce qui était figé.
 | **Temp** | dose l'intensité ; l'executor ne joue que fader levé |
 | **Vitesse** | vitesse des effets et du chenillard, de x0 à x2 |
 | **Crossfade** | fait la transition vers la cue suivante à la main |
+
+**En plus** : jusqu'à deux faders de plus, chacun avec une autre fonction. La carte de
+l'executor s'élargit et prend les places suivantes, qui doivent être vides ; chaque fader
+porte le nom de sa fonction. Un Master et une Vitesse côte à côte, par exemple : on dose
+la lumière d'une main et la vitesse de l'effet de l'autre. Le fader Vitesse est violet,
+et part du milieu (vitesse normale). Rien ne s'enregistre sur une place recouverte.
+
+**Le fader mène tout** (avec un fader Master ou Temp) : d'ordinaire, seule l'intensité
+suit le fader ; la couleur, la position, le gobo… s'appliquent en entier dès que
+l'executor joue. Avec cette option, fader en bas, ils gardent ce qu'il y a dessous, et
+glissent vers ceux de l'executor à mesure qu'on le monte. La carte l'indique par
+« mène tout ».
+
+Les faders en plus se pilotent aussi en ligne de commande (`Executor 3 Fader 2 At 50`),
+en OSC (`/folie/exec/3/fader2`), en MIDI (action **Fader**, numéro de fader 2 ou 3) et
+depuis la télécommande, où la carte s'élargit de la même façon.
 
 **Tempo** : *Show* (le tempo du show) ou l'un des masters de vitesse *M1* à *M4*. C'est
 le tempo des effets de ses cues calés sur le tempo, et de son chenillard quand il suit le

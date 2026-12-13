@@ -25,7 +25,7 @@ use thiserror::Error;
 
 pub use cues::{
     ChaserDirection, ChaserSettings, Cue, CueNumber, CueTrigger, CueValue, DEFAULT_FADE, Executor, ExecutorMode, ExecutorOptions, FaderFunction,
-    MAX_PAGE, ParamTiming, Priority, RestartMode, SLOTS_PER_PAGE, Sequence, executor_id, executor_label, executor_place,
+    MAX_EXTRA_FADERS, MAX_PAGE, ParamTiming, Priority, RestartMode, SLOTS_PER_PAGE, Sequence, executor_id, executor_label, executor_place,
     format_timecode, parse_timecode, trim_seconds,
 };
 pub use effects::{Effect, EffectLine, EffectRate, Step, Waveform};
@@ -404,6 +404,11 @@ struct OptionsEntry {
     wrap: bool,
     auto_start: bool,
     auto_stop: bool,
+    /// Faders en plus du principal : leurs fonctions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    extra_faders: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    fade_all: bool,
     fader: String,
     off_time: f32,
     back_time: Option<f32>,
@@ -442,6 +447,8 @@ impl OptionsEntry {
             auto_start: o.auto_start,
             auto_stop: o.auto_stop,
             fader: o.fader.key().into(),
+            extra_faders: o.extras().map(|f| f.key().to_string()).collect(),
+            fade_all: o.fade_all,
             off_time: o.off_time,
             back_time: o.back_time,
             priority: o.priority.key().into(),
@@ -463,7 +470,13 @@ impl OptionsEntry {
     }
 
     fn into_options(self) -> ExecutorOptions {
-        ExecutorOptions {
+        let mut extra_faders = [None; cues::MAX_EXTRA_FADERS];
+        for (slot, key) in extra_faders.iter_mut().zip(&self.extra_faders) {
+            *slot = FaderFunction::from_key(key);
+        }
+        let mut options = ExecutorOptions {
+            extra_faders,
+            fade_all: self.fade_all,
             wrap: self.wrap,
             auto_start: self.auto_start,
             auto_stop: self.auto_stop,
@@ -487,7 +500,9 @@ impl OptionsEntry {
             kill_protect: self.kill_protect,
             color: self.color.as_deref().and_then(parse_color),
             speed_master: self.speed_master.filter(|m| (1..=SPEED_MASTERS as u8).contains(m)),
-        }
+        };
+        options.normalize_faders();
+        options
     }
 }
 

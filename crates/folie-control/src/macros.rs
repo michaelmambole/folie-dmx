@@ -167,6 +167,7 @@ impl Console {
                 let Some(name) = self.show.macros.get(&n).map(|m| m.name.clone()) else {
                     return invalid(format!("la macro {n} n'existe pas"));
                 };
+                self.check_not_covered(executor)?;
                 if self.show.executors.contains_key(&executor) {
                     self.clear_executor(executor)?;
                 }

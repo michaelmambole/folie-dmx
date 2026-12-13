@@ -884,6 +884,9 @@ impl Console {
             })),
             Command::SelectExecutor(executor) => Ok(self.select_executor(self.resolve_executor(executor))),
             Command::SetFader(executor, percent) => self.set_fader(self.resolve_executor(executor), percent),
+            Command::SetExecutorFader(executor, fader, percent) => {
+                self.set_executor_fader(self.resolve_executor(executor), fader, percent)
+            }
             Command::ApplyEffect(number) => self.apply_effect(number),
             Command::StoreExecutor(executor) => self.store_in_executor(self.resolve_executor(executor)),
             Command::Page(PageMove::To(page)) => Ok(self.set_page(page)),
@@ -2090,6 +2093,32 @@ mod tests {
             seen.extend(settled(&c).executors[&1].cue);
         }
         assert_eq!(seen.len(), 2, "les deux pas ont défilé");
+    }
+
+    /// Un executor à plusieurs faders prend les places suivantes : elles doivent être libres,
+    /// et rien ne s'y enregistre tant qu'il les occupe.
+    #[test]
+    fn wide_executors_take_the_next_places() {
+        use folie_show::{ExecutorOptions, FaderFunction};
+        let mut c = console();
+        run(&mut c, "Fixture 1 At 100");
+        run(&mut c, "Store Executor 2");
+        run(&mut c, "Store Executor 4");
+        let wide = |extras: [Option<FaderFunction>; 2]| ExecutorOptions { extra_faders: extras, ..Default::default() };
+        let speed = Some(FaderFunction::Speed);
+        assert!(c.set_executor_options(2, wide([speed, Some(FaderFunction::Crossfade)])).is_err(), "la place 4 est prise");
+        c.set_executor_options(2, wide([speed, None])).unwrap();
+        assert_eq!(c.covered_by(3), Some(2));
+        assert_eq!(c.covered_by(4), None);
+        assert!(c.execute("Store Executor 3").is_err(), "place recouverte");
+        // Doublons et trous retirés : la fonction du principal ne compte pas deux fois.
+        c.set_executor_options(4, wide([Some(FaderFunction::Master), speed])).unwrap();
+        assert_eq!(c.show.executors[&4].options.extras().collect::<Vec<_>>(), [FaderFunction::Speed]);
+        assert!(c.set_executor_options(9, wide([speed, Some(FaderFunction::Temp)])).is_err(), "la rangée s'arrête à 10");
+        // Le fader en plus arrive au moteur.
+        c.set_extra_fader(2, 0, 20.0).unwrap();
+        assert!(c.set_extra_fader(2, 1, 20.0).is_err(), "pas de second fader en plus");
+        assert!((settled(&c).executors[&2].extra_levels[0] - 0.2).abs() < 1e-3);
     }
 
     #[test]

@@ -291,6 +291,7 @@ On le choisit :
 | `Goto Cue 5` | va à la cue 5 de l'executor sélectionné |
 | `Executor 3` | sélectionne l'executor 3 (il devient celui du GO principal) |
 | `Executor 3 At 50` | son fader à 50 % |
+| `Executor 3 Fader 2 At 50` | son deuxième fader (un fader en plus, voir les options de l'executor) à 50 % ; `Fader 1` : le principal |
 | `Assert` | l'executor sélectionné reprend la main sur ce qu'il tient |
 | `Assert Executor 3` | idem pour l'executor 3 |
 | `Pause` | fige l'executor sélectionné : fondu, attente, chenillard et effets ; `Pause` ou `Go` le relance |

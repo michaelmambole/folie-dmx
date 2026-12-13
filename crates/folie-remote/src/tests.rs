@@ -331,6 +331,34 @@ fn phone_sees_blind_tempo_programmer_and_fader_functions() {
     assert!((110.0..=160.0).contains(&state["tempo"].as_f64().unwrap()), "{}", state["tempo"]);
 }
 
+/// Executor à deux faders : la place suivante disparaît, le second fader se pilote.
+#[test]
+fn phone_drives_extra_faders() {
+    let mut console = console();
+    let options = folie_show::ExecutorOptions {
+        extra_faders: [Some(folie_show::FaderFunction::Speed), None],
+        ..Default::default()
+    };
+    console.set_executor_options(1, options).unwrap();
+    let server = RemoteServer::start(0, "4821", "1357", || {}).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let mut ws = rt.block_on(phone(server.port(), "4821"));
+    rt.block_on(next_json(&mut ws));
+    frames(&server, &mut console, |_, _| server.clients() == 1);
+    let state = rt.block_on(next_json(&mut ws));
+    let executors = state["executors"].as_array().unwrap();
+    assert_eq!(executors.len(), 19, "la place 2 est recouverte");
+    assert_eq!((executors[0]["label"].as_str(), executors[1]["label"].as_str()), (Some("1"), Some("3")));
+    assert_eq!(executors[0]["extras"][0]["function"], "Vitesse");
+    rt.block_on(send(&mut ws, json!({"type": "fader", "executor": 1, "level": 0.2, "fader": 2})));
+    frames(&server, &mut console, |c, _| {
+        c.engine().snapshot().executors.get(&1).is_some_and(|s| (s.extra_levels[0] - 0.2).abs() < 1e-3)
+    });
+    // Sans numéro : le fader principal, comme avant.
+    rt.block_on(send(&mut ws, json!({"type": "fader", "executor": 1, "level": 0.4})));
+    frames(&server, &mut console, |c, _| c.engine().snapshot().executors.get(&1).is_some_and(|s| (s.level - 0.4).abs() < 1e-3));
+}
+
 /// Onglet Commande : presets par famille et macros ; timecode reçu et séquence qui le suit.
 #[test]
 fn phone_sees_presets_macros_and_timecode() {
@@ -504,7 +532,7 @@ fn midi_controller_drives_executors() {
         enabled: true,
         inputs: vec!["(aucun port)".into()],
         mappings: vec![
-            Mapping { control: fader, target: Target::Fader { slot: 1 } },
+            Mapping { control: fader, target: Target::fader(1) },
             Mapping { control: go, target: Target::Go { slot: 1 } },
         ],
         ..Default::default()

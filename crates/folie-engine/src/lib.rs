@@ -21,7 +21,9 @@ use folie_dmx::{CHANNELS_PER_UNIVERSE, DmxOutput, Universe};
 use folie_fixture::{Attribute, ParamKey, Patch};
 
 pub use effects::{EffectInstance, EffectLine, Rate, Waveform};
-pub use playback::{ChaserDirection, ChaserOptions, CueState, CueTrigger, ExecutorStatus, FaderMode, PlaybackOptions, Restart, Sequences};
+pub use playback::{
+    ChaserDirection, ChaserOptions, CueState, CueTrigger, EXTRA_FADERS, ExecutorStatus, FaderMode, PlaybackOptions, Restart, Sequences,
+};
 use effects::Phases;
 use playback::{Playback, Timing, Transition};
 
@@ -86,6 +88,8 @@ pub enum Command {
     Off(u32),
     /// Niveau du fader de l'executor, de 0 à 1 (intensité seulement).
     SetFader { executor: u32, level: f32 },
+    /// Niveau d'un fader en plus du principal (`index` dans l'ordre des options), de 0 à 1.
+    SetExtraFader { executor: u32, index: usize, level: f32 },
     /// Touche Flash enfoncée (allume tout de suite, à fond) ou relâchée (éteint).
     Flash { executor: u32, pressed: bool },
     /// Allume l'executor s'il est éteint, l'éteint sinon.
@@ -436,7 +440,7 @@ impl Engine {
                     self.playbacks.retain(|executor, _| sequences.contains_key(executor));
                     for (executor, cues) in sequences.iter() {
                         let playback = self.playbacks.entry(*executor).or_insert_with(Playback::new);
-                        playback.options = self.options.get(executor).copied().unwrap_or_default();
+                        playback.set_options(self.options.get(executor).copied().unwrap_or_default());
                         playback.clamp(cues.len());
                     }
                     self.sequences = sequences;
@@ -494,11 +498,16 @@ impl Engine {
                 }
                 Command::SetExecutorOptions(options) => {
                     for (executor, playback) in &mut self.playbacks {
-                        playback.options = options.get(executor).copied().unwrap_or_default();
+                        playback.set_options(options.get(executor).copied().unwrap_or_default());
                     }
                     self.options = options;
                 }
-                Command::SetFader { executor, level } => self.set_fader(executor, level.clamp(0.0, 1.0)),
+                Command::SetFader { executor, level } => self.set_fader(executor, None, level.clamp(0.0, 1.0)),
+                Command::SetExtraFader { executor, index, level } => {
+                    if index < EXTRA_FADERS {
+                        self.set_fader(executor, Some(index), level.clamp(0.0, 1.0));
+                    }
+                }
                 Command::SetProgrammerEffects(effects) => self.programmer_effects = effects,
                 Command::SetTempo(bpm) => self.state.tempo = bpm.clamp(1.0, 999.0),
                 Command::SetSpeedMasters(masters) => {
@@ -717,22 +726,29 @@ impl Engine {
         playback.assert(cues, transition, |k| Self::is_intensity(patch, k), under);
     }
 
-    /// Fader : Temp et Auto start allument en sortant de 0, Temp et Auto stop éteignent à 0.
-    /// En crossfade, il mène la transition vers la cue suivante.
-    fn set_fader(&mut self, executor: u32, level: f32) {
+    /// Fader principal (`extra` : `None`) ou en plus : Temp allume en sortant de 0 et éteint
+    /// à 0 ; Auto start et Auto stop font de même avec le principal. En crossfade, il mène
+    /// la transition vers la cue suivante.
+    fn set_fader(&mut self, executor: u32, extra: Option<usize>, level: f32) {
         let Some(playback) = self.playbacks.get_mut(&executor) else { return };
-        let previous = playback.level;
-        playback.level = level;
         let options = playback.options;
+        let (previous, mode) = match extra {
+            None => (std::mem::replace(&mut playback.level, level), options.fader),
+            Some(i) => {
+                let Some(mode) = options.extra_faders[i] else { return };
+                (std::mem::replace(&mut playback.extra_levels[i], level), mode)
+            }
+        };
         let on = playback.current().is_some();
-        if options.fader == FaderMode::Crossfade {
+        if mode == FaderMode::Crossfade {
             self.crossfade(executor, previous, level);
             return;
         }
-        let temp = options.fader == FaderMode::Temp;
-        if (temp || options.auto_start) && previous == 0.0 && level > 0.0 && !on {
+        let temp = mode == FaderMode::Temp;
+        let auto = extra.is_none();
+        if (temp || auto && options.auto_start) && previous == 0.0 && level > 0.0 && !on {
             self.start(executor, false);
-        } else if (temp || options.auto_stop) && level == 0.0 && on {
+        } else if (temp || auto && options.auto_stop) && level == 0.0 && on {
             self.off(executor);
         }
     }
@@ -829,6 +845,9 @@ impl Engine {
             let priority = playback.options.priority;
             let swopped = swop && !playback.swopping && !playback.options.swop_protect;
             let level = if swopped { 0.0 } else { playback.intensity_level() };
+            // « Le fader mène tout » : couleur, position… glissent depuis ce qui est dessous.
+            // Le Swop des autres n'y touche pas : il ne coupe que l'intensité.
+            let carry = if playback.options.fade_all { playback.intensity_level() } else { 1.0 };
             if playback.options.ooo && playback.current().is_some() && !values.is_empty() {
                 ooo.push(*executor);
             }
@@ -840,8 +859,13 @@ impl Engine {
                     if priority > slot.0 || scaled >= slot.1 {
                         *slot = (priority, scaled, *executor);
                     }
-                } else {
+                } else if carry >= 1.0 {
                     // Ordre croissant de priorité puis de déclenchement : le dernier écrit gagne.
+                    merged.insert(key, (priority, value, *executor));
+                } else {
+                    // Même à 0, l'executor garde la main sur le paramètre (Ooo ne l'éteint pas).
+                    let below = merged.get(&key).map_or_else(|| Self::default_value(patch, &key), |(_, v, _)| *v);
+                    let value = (below as f32 + (value as f32 - below as f32) * carry).round() as u16;
                     merged.insert(key, (priority, value, *executor));
                 }
             }
@@ -1404,6 +1428,68 @@ mod tests {
         let snapshot = engine.snapshot();
         assert_eq!(snapshot.executors[&1].cue, None);
         assert_eq!(snapshot.executors[&1].cue_count, 2);
+        engine.shutdown();
+    }
+
+    /// Faders en plus du principal, et « le fader mène tout ».
+    #[test]
+    fn extra_faders_and_fade_all() {
+        use folie_fixture::{FixtureId, PatchedFixture, ofl};
+
+        let json = include_str!("../../../library/martin/rush-mh-6-wash.json");
+        let mh6 = Arc::new(ofl::parse(json, "martin/rush-mh-6-wash", "Martin").unwrap());
+        let mut patch = Patch::default();
+        let fixture =
+            PatchedFixture { id: FixtureId(1), name: "MH6".into(), fixture_type: mh6, mode: 0, universe: 0, address: 1 };
+        patch.add(fixture).unwrap();
+        let (dimmer, pan) = (ParamKey { fixture: FixtureId(1), parameter: 1 }, ParamKey { fixture: FixtureId(1), parameter: 8 });
+        let state = |d: u16, p: u16| CueState { values: HashMap::from([(dimmer, d), (pan, p)]), ..Default::default() };
+        let sequences: Sequences = HashMap::from([(1, Arc::new(vec![state(0x8000, 0x1000), state(0xFF00, 0x2000)]))]);
+        let engine = spawn(EngineConfig { universes: 1, rate_hz: 200.0 }, Vec::new());
+        let stage = |key: ParamKey| {
+            std::thread::sleep(Duration::from_millis(30));
+            engine.snapshot().stage.get(&key).copied().unwrap_or(0)
+        };
+        let options = |o: PlaybackOptions| Command::SetExecutorOptions(HashMap::from([(1, o)]));
+        engine.send(Command::SetPatch(Arc::new(patch)));
+        engine.send(Command::SetSequences(Arc::new(sequences)));
+        // Pan par défaut de la fiche : au centre.
+        let default_pan = 0x8000u16;
+
+        // Fader en plus « Vitesse » au milieu : vitesse normale ; le principal dose l'intensité.
+        let two = PlaybackOptions { extra_faders: [Some(FaderMode::Speed), None], ..Default::default() };
+        engine.send(options(two));
+        stage(dimmer);
+        assert_eq!(engine.snapshot().executors[&1].extra_levels, [0.5, 0.0], "Vitesse au repos au milieu");
+        engine.send(Command::Go(1));
+        engine.send(Command::SetFader { executor: 1, level: 0.5 });
+        assert_eq!(stage(dimmer), 0x4000, "le principal dose l'intensité");
+        engine.send(Command::SetExtraFader { executor: 1, index: 0, level: 0.1 });
+        assert_eq!(stage(dimmer), 0x4000, "la vitesse ne touche pas l'intensité");
+        assert_eq!(engine.snapshot().executors[&1].extra_levels[0], 0.1);
+        assert_eq!(stage(pan), 0x1000, "sans l'option, le pan est entier même fader à mi-course");
+
+        // Fader en plus Crossfade : il mène la transition vers la cue 2.
+        let xfade = PlaybackOptions { extra_faders: [Some(FaderMode::Crossfade), None], ..Default::default() };
+        engine.send(options(xfade));
+        engine.send(Command::SetFader { executor: 1, level: 1.0 });
+        engine.send(Command::SetExtraFader { executor: 1, index: 0, level: 0.5 });
+        assert_eq!(stage(pan), 0x1800, "mi-course du crossfade");
+        assert_eq!(engine.snapshot().executors[&1].cue, Some(1));
+        engine.send(Command::SetExtraFader { executor: 1, index: 0, level: 1.0 });
+        assert_eq!(stage(pan), 0x2000);
+        engine.send(Command::Off(1));
+
+        // Le fader mène tout : le pan glisse depuis sa valeur par défaut.
+        engine.send(options(PlaybackOptions { fade_all: true, ..Default::default() }));
+        engine.send(Command::SetFader { executor: 1, level: 0.0 });
+        engine.send(Command::Go(1));
+        assert_eq!(stage(pan), default_pan, "fader en bas : le pan reste à ce qui est dessous");
+        engine.send(Command::SetFader { executor: 1, level: 0.5 });
+        let half = (default_pan as f32 + (0x1000 as f32 - default_pan as f32) * 0.5).round() as u16;
+        assert_eq!((stage(dimmer), stage(pan)), (0x4000, half), "à mi-course : moitié du chemin");
+        engine.send(Command::SetFader { executor: 1, level: 1.0 });
+        assert_eq!(stage(pan), 0x1000);
         engine.shutdown();
     }
 

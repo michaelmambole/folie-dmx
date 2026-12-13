@@ -97,6 +97,12 @@ h2 { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: u
   box-shadow: 0 1px 3px rgba(0,0,0,.5); }
 .card.empty .fader .fill, .card.empty .fader .cap { background: var(--muted); }
 .card .value { text-align: center; font-size: 12px; }
+/* Executor à plusieurs faders : une colonne par fader, sous le nom de sa fonction. */
+.columns { display: flex; justify-content: space-around; gap: 8px; }
+.columns > div { flex: 1; min-width: 0; }
+.columns .caption { text-align: center; font-size: 10px; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+.columns .fader { height: 190px; }
+.fader.speed .fill, .fader.speed .cap { background: #a78bfa; }
 
 .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .keys button { min-height: 40px; padding: 0 4px; font-size: 13px; }
@@ -387,12 +393,14 @@ function keys(x) {
 }
 
 // Valeur d'un fader comme la console l'affiche : vitesse de ×0 à ×2, sinon un pourcentage.
-function faderValue(x, level) {
-  return x.fader_function === "Vitesse" ? "× " + (level * 2).toFixed(2) : Math.round(level * 100) + " %";
+function faderValue(fn, level) {
+  return fn === "Vitesse" ? "× " + (level * 2).toFixed(2) : Math.round(level * 100) + " %";
 }
 
-function fader(x) {
-  const f = el("div", "fader");
+// Fader `n` de l'executor (1 : le principal), de fonction `fn`.
+function fader(x, n, fn) {
+  const f = el("div", "fader" + (fn === "Vitesse" ? " speed" : ""));
+  const key = x.id + ":" + n;
   const fill = el("div", "fill"), cap = el("div", "cap");
   f.append(fill, cap);
   f.set = (level) => {
@@ -408,17 +416,17 @@ function fader(x) {
   const move = (e) => {
     const level = at(e);
     f.set(level);
-    f.parentNode.querySelector(".value").textContent = faderValue(x, level);
+    f.value.textContent = faderValue(fn, level);
     pending = level;
     if (!frame) frame = requestAnimationFrame(() => {
       frame = 0;
-      if (pending !== null) send({ type: "fader", executor: x.id, level: pending });
+      if (pending !== null) send({ type: "fader", executor: x.id, level: pending, fader: n });
       pending = null;
     });
   };
-  f.addEventListener("pointerdown", (e) => { f.setPointerCapture(e.pointerId); dragging.add(x.id); move(e); });
-  f.addEventListener("pointermove", (e) => { if (dragging.has(x.id)) move(e); });
-  const end = () => dragging.delete(x.id);
+  f.addEventListener("pointerdown", (e) => { f.setPointerCapture(e.pointerId); dragging.add(key); move(e); });
+  f.addEventListener("pointermove", (e) => { if (dragging.has(key)) move(e); });
+  const end = () => dragging.delete(key);
   f.addEventListener("pointerup", end);
   f.addEventListener("pointercancel", end);
   return f;
@@ -444,7 +452,8 @@ $("gm").addEventListener("dblclick", () => { $("gm").value = 100; gmShow(100); s
 // (un fader qu'on tient ne doit pas être remplacé sous le doigt).
 const cards = new Map();
 function card(x, withFader) {
-  const shape = [x.id, x.kind, x.mode, x.on, withFader, x.fader_function].join("|");
+  const extras = withFader ? (x.extras || []) : [];
+  const shape = [x.id, x.kind, x.mode, x.on, withFader, x.fader_function, extras.map((e) => e.function).join("+")].join("|");
   let c = cards.get(x.id);
   if (!c || c.shape !== shape) {
     c = el("div", "card");
@@ -457,9 +466,25 @@ function card(x, withFader) {
                 progress: el("div", "progress"), value: el("div", "value mono") };
     c.parts.progress.append(el("i"));
     c.append(head, c.parts.name, c.parts.cue, c.parts.next, c.parts.progress);
-    if (withFader) {
-      c.parts.fader = fader(x);
-      c.append(c.parts.fader, c.parts.value);
+    c.parts.faders = [];
+    if (withFader && extras.length) {
+      // Plus large : une place par fader.
+      c.style.width = `calc(${extras.length + 1} * 112px + ${extras.length} * 8px)`;
+      const columns = el("div", "columns");
+      [x.fader_function, ...extras.map((e) => e.function)].forEach((fn, i) => {
+        const col = el("div");
+        const f = fader(x, i + 1, fn);
+        f.value = el("div", "value mono");
+        col.append(el("div", "caption", fn), f, f.value);
+        columns.append(col);
+        c.parts.faders.push(f);
+      });
+      c.append(columns);
+    } else if (withFader) {
+      const f = fader(x, 1, x.fader_function);
+      f.value = c.parts.value;
+      c.parts.faders.push(f);
+      c.append(f, c.parts.value);
     }
     c.append(keys(x));
     cards.set(x.id, c);
@@ -479,10 +504,13 @@ function card(x, withFader) {
   c.parts.next.textContent = [x.next ? "› " + x.next : "", x.auto, follows].filter(Boolean).join(" · ");
   c.parts.next.classList.toggle("auto", !!x.auto);
   c.parts.progress.firstChild.style.width = x.progress == null ? "0" : (x.progress * 100) + "%";
-  if (withFader && !dragging.has(x.id)) {
-    c.parts.fader.set(x.level);
-    c.parts.value.textContent = faderValue(x, x.level);
-  }
+  const levels = [x.level, ...extras.map((e) => e.level)];
+  const functions = [x.fader_function, ...extras.map((e) => e.function)];
+  c.parts.faders.forEach((f, i) => {
+    if (dragging.has(x.id + ":" + (i + 1))) return;
+    f.set(levels[i]);
+    f.value.textContent = faderValue(functions[i], levels[i]);
+  });
   return c;
 }
 

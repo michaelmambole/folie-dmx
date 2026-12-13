@@ -392,6 +392,9 @@ fn manual_captures() {
     c.command("Store Executor 11");
     c.command("ClearAll");
     c.app().console.set_executor_mode(11, folie_show::ExecutorMode::Flash).unwrap();
+    // Le cercle des lyres : un fader Vitesse à côté du Master, sur la place 4.
+    let wide = folie_show::ExecutorOptions { extra_faders: [Some(folie_show::FaderFunction::Speed), None], ..Default::default() };
+    c.app().console.set_executor_options(3, wide).unwrap();
     for (sequence, name) in [(1, "Spectacle"), (2, "Chenillard PAR"), (3, "Cercle lyres"), (4, "Contres")] {
         if let Some(s) = c.app().console.show.sequences.get_mut(&sequence) {
             s.name = name.into();

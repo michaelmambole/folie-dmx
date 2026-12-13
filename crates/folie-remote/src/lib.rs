@@ -36,6 +36,10 @@ pub use access::Role;
 
 const PAGE: &str = include_str!("web/index.html");
 
+fn main_fader() -> u32 {
+    1
+}
+
 /// Ce qu'un téléphone demande à la console.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -44,10 +48,12 @@ pub enum Action {
     Command {
         line: String,
     },
-    /// Fader d'un executor, de 0 à 1.
+    /// Fader d'un executor, de 0 à 1 ; `fader` : 1 le principal (par défaut), 2 et 3 ceux en plus.
     Fader {
         executor: u32,
         level: f32,
+        #[serde(default = "main_fader")]
+        fader: u32,
     },
     /// Touche principale de l'executor, selon son mode.
     Press {
@@ -123,7 +129,7 @@ impl Action {
     fn apply(self, console: &mut Console) -> Result<Outcome, CommandError> {
         match self {
             Self::Command { line } => console.execute(&line),
-            Self::Fader { executor, level } => console.set_fader(executor, level.clamp(0.0, 1.0) * 100.0),
+            Self::Fader { executor, level, fader } => console.set_executor_fader(executor, fader, level.clamp(0.0, 1.0) * 100.0),
             Self::Press { executor } => console.press(executor),
             Self::Flash { executor, pressed } => {
                 console.flash(executor, pressed);

@@ -141,18 +141,27 @@ pub fn playback_data(show: &Show) -> Sequences {
         .collect()
 }
 
+fn fader_mode(function: FaderFunction) -> FaderMode {
+    match function {
+        FaderFunction::Master => FaderMode::Master,
+        FaderFunction::Temp => FaderMode::Temp,
+        FaderFunction::Speed => FaderMode::Speed,
+        FaderFunction::Crossfade => FaderMode::Crossfade,
+    }
+}
+
+/// Places à fader d'une page : un executor plus large que 1 n'en sort pas.
+pub const FADER_SLOTS: u32 = 10;
+
 /// Options d'un executor, telles que le moteur les attend.
 fn playback_options(o: &ExecutorOptions) -> PlaybackOptions {
     PlaybackOptions {
         wrap: o.wrap,
         auto_start: o.auto_start,
         auto_stop: o.auto_stop,
-        fader: match o.fader {
-            FaderFunction::Master => FaderMode::Master,
-            FaderFunction::Temp => FaderMode::Temp,
-            FaderFunction::Speed => FaderMode::Speed,
-            FaderFunction::Crossfade => FaderMode::Crossfade,
-        },
+        fader: fader_mode(o.fader),
+        extra_faders: o.extra_faders.map(|f| f.map(fader_mode)),
+        fade_all: o.fade_all,
         off_time: o.off_time,
         back_time: o.back_time,
         priority: o.priority.level(),
@@ -219,7 +228,22 @@ impl Console {
         used
     }
 
-    pub fn set_executor_options(&mut self, executor: u32, options: ExecutorOptions) -> Result<Outcome, CommandError> {
+    pub fn set_executor_options(&mut self, executor: u32, mut options: ExecutorOptions) -> Result<Outcome, CommandError> {
+        options.normalize_faders();
+        // Plus large : il prend les places à fader suivantes, qui doivent être libres.
+        let slot = executor_place(executor).1;
+        let width = options.width() as u32;
+        if width > 1 {
+            if slot + width - 1 > FADER_SLOTS {
+                return invalid(format!(
+                    "pas la place pour {width} faders : l'executor {} est en place {slot}, la rangée à faders s'arrête à {FADER_SLOTS}",
+                    executor_label(executor)
+                ));
+            }
+            if let Some(other) = (executor + 1..executor + width).find(|e| self.executor_used(*e)) {
+                return invalid(format!("l'executor {} occupe la place voulue : videz-le d'abord", executor_label(other)));
+            }
+        }
         // Une seule place fixée par numéro : sinon deux executors se disputeraient la même place.
         if options.fixed
             && let Some(other) = self.fixed_at(executor_place(executor).1).filter(|o| *o != executor)
@@ -365,6 +389,9 @@ impl Console {
         let times = self.stored_times();
 
         let executor = self.selected_executor;
+        if !self.show.executors.contains_key(&executor) {
+            self.check_not_covered(executor)?;
+        }
         let sequence_number = match self.show.executors.get(&executor) {
             Some(x) => x.sequence,
             None => {
@@ -801,6 +828,7 @@ impl Console {
         if !self.show.sequences.contains_key(&sequence) {
             return invalid(format!("la séquence {sequence} n'existe pas"));
         }
+        self.check_not_covered(executor)?;
         self.engine.send(EngineCommand::Off(executor));
         let (mode, options) =
             self.show.executors.get(&executor).map_or((ExecutorMode::Go, ExecutorOptions::default()), |x| (x.mode, x.options));
@@ -822,6 +850,51 @@ impl Console {
         self.sync_playback();
         let detail = if still_used { "" } else { ", séquence supprimée" };
         Ok(Outcome::changed(format!("Executor {executor} vidé{detail}", executor = executor_label(executor))))
+    }
+
+    /// Fader numéro `fader` de l'executor : 1 le principal, 2 et 3 ceux en plus.
+    pub fn set_executor_fader(&self, executor: u32, fader: u32, percent: f32) -> Result<Outcome, CommandError> {
+        match fader {
+            0 => invalid("les faders d'un executor se comptent à partir de 1".to_string()),
+            1 => self.set_fader(executor, percent),
+            n => self.set_extra_fader(executor, n as usize - 2, percent),
+        }
+    }
+
+    /// Fader en plus du principal (`index` : 0 pour le premier).
+    pub fn set_extra_fader(&self, executor: u32, index: usize, percent: f32) -> Result<Outcome, CommandError> {
+        let executor = self.executor_with_sequence(Some(executor))?;
+        let function = self.show.executors.get(&executor).and_then(|x| x.options.extras().nth(index));
+        let Some(function) = function else {
+            return invalid(format!("l'executor {} n'a pas de fader {}", executor_label(executor), index + 2));
+        };
+        self.engine.send(EngineCommand::SetExtraFader { executor, index, level: percent / 100.0 });
+        Ok(Outcome::info(format!("Executor {} : fader {} à {percent} %", executor_label(executor), function.label())))
+    }
+
+    /// Un executor tient-il quelque chose : une séquence ou une macro.
+    pub fn executor_used(&self, executor: u32) -> bool {
+        self.show.executors.contains_key(&executor) || self.show.macro_executors.contains_key(&executor)
+    }
+
+    /// Executor plus large dont la carte recouvre cette place, sur la même page.
+    pub fn covered_by(&self, executor: u32) -> Option<u32> {
+        let slot = executor_place(executor).1;
+        (1..slot).map(|back| executor - back).find(|e| {
+            self.show.executors.get(e).is_some_and(|x| executor_place(*e).1 + x.options.width() as u32 > slot)
+        })
+    }
+
+    /// Refus si la place est recouverte par un executor plus large.
+    pub(crate) fn check_not_covered(&self, executor: u32) -> Result<(), CommandError> {
+        match self.covered_by(executor) {
+            Some(wide) => invalid(format!(
+                "la place de l'executor {} est prise par les faders de l'executor {}",
+                executor_label(executor),
+                executor_label(wide)
+            )),
+            None => Ok(()),
+        }
     }
 
     pub fn set_fader(&self, executor: u32, percent: f32) -> Result<Outcome, CommandError> {

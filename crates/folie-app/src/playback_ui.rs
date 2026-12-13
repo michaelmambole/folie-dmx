@@ -550,6 +550,38 @@ fn playing_options(ui: &mut egui::Ui, mode: &mut ExecutorMode, o: &mut ExecutorO
         FaderFunction::Crossfade => "Fait la transition vers la cue suivante à la main : en montant, puis en descendant.",
     };
     ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(theme::MUTED)).wrap());
+    extra_faders_options(ui, o);
+}
+
+/// Faders en plus du principal (la carte s'élargit d'autant), et « le fader mène tout ».
+fn extra_faders_options(ui: &mut egui::Ui, o: &mut ExecutorOptions) {
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label("En plus").on_hover_text(format!(
+            "Jusqu'à {} faders en plus, chacun avec sa fonction : la carte prend les places suivantes, qui doivent être vides",
+            folie_show::MAX_EXTRA_FADERS
+        ));
+        let main = o.fader;
+        for f in FaderFunction::ALL.into_iter().filter(|f| *f != main) {
+            let on = o.extra_faders.contains(&Some(f));
+            let full = o.extras().count() >= folie_show::MAX_EXTRA_FADERS;
+            let response = ui.add_enabled(on || !full, egui::Button::selectable(on, f.label()));
+            if response.on_hover_text(format!("Fader {} en plus du principal", f.label())).clicked() {
+                if on {
+                    o.extra_faders.iter_mut().filter(|slot| **slot == Some(f)).for_each(|slot| *slot = None);
+                } else if let Some(slot) = o.extra_faders.iter_mut().find(|slot| slot.is_none()) {
+                    *slot = Some(f);
+                }
+                o.normalize_faders();
+            }
+        }
+    });
+    let doses = [o.fader].into_iter().chain(o.extras()).any(|f| matches!(f, FaderFunction::Master | FaderFunction::Temp));
+    if doses {
+        ui.checkbox(&mut o.fade_all, "Le fader mène tout").on_hover_text(
+            "Fader en bas, couleur, position, gobo… gardent ce qu'il y a dessous, et glissent vers ceux de l'executor quand on le monte",
+        );
+    }
 }
 
 /// Colonne « comportement » : démarrage, temps, priorité, protections.
@@ -624,6 +656,9 @@ fn option_tags(options: &ExecutorOptions) -> String {
     }
     if options.fader != FaderFunction::Master {
         tags.push(options.fader.label().to_lowercase());
+    }
+    if options.fade_all {
+        tags.push("mène tout".into());
     }
     if options.priority != Priority::Normal {
         tags.push(format!("prio {}", options.priority.label().to_lowercase()));
@@ -1505,6 +1540,40 @@ pub fn main_go(ui: &mut egui::Ui, console: &mut Console, with_name: bool) -> Act
     action
 }
 
+/// Position d'un fader qui vient de prendre cette fonction (comme le moteur).
+fn function_rest(function: FaderFunction) -> f32 {
+    match function {
+        FaderFunction::Master => 1.0,
+        FaderFunction::Speed => 0.5,
+        FaderFunction::Temp | FaderFunction::Crossfade => 0.0,
+    }
+}
+
+/// Un fader d'executor, sa valeur dessous, et le nom de sa fonction au-dessus si la carte
+/// en a plusieurs. Ambre quand l'executor est allumé (violet pour la vitesse), gris sinon.
+fn fader_column(
+    ui: &mut egui::Ui,
+    level: &mut f32,
+    function: FaderFunction,
+    on: bool,
+    assigned: bool,
+    caption: Option<&str>,
+    size: egui::Vec2,
+) -> egui::Response {
+    if let Some(caption) = caption {
+        ui.label(RichText::new(caption.to_uppercase()).size(10.5).extra_letter_spacing(0.6).color(theme::MUTED));
+    }
+    let color = match (on, function) {
+        (false, _) => theme::DEFAULT,
+        (true, FaderFunction::Speed) => theme::EFFECT,
+        (true, _) => theme::EXECUTOR,
+    };
+    let response = theme::fader(ui, level, color, assigned, size);
+    let value = if function == FaderFunction::Speed { format!("× {:.2}", *level * 2.0) } else { format!("{:.0} %", *level * 100.0) };
+    ui.label(RichText::new(value).monospace().size(12.0).color(if assigned { theme::TEXT } else { theme::MUTED }));
+    response
+}
+
 /// Aile de 10 executors à fader, puis une rangée de 10 executors à boutons.
 /// Les cartes se partagent la largeur et le fader suit la hauteur de la fenêtre.
 pub fn executors_window(
@@ -1551,7 +1620,13 @@ pub fn executors_window(
     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
+            // Un executor à plusieurs faders prend les places suivantes.
+            let mut covered = 0;
             for slot in FADER_SLOTS {
+                if covered > 0 {
+                    covered -= 1;
+                    continue;
+                }
                 let executor = console.executor_at(slot);
                 let status = snapshot.executors.get(&executor);
                 let assigned = console.executor(executor).is_some();
@@ -1560,8 +1635,13 @@ pub fn executors_window(
                 let fixed = console.executor(executor).is_some_and(|(x, _)| x.options.fixed);
                 let selected = console.selected_executor() == executor;
                 let tag = console.executor(executor).and_then(|(x, _)| x.options.color);
-                card(ui, inner, state, fixed, selected, tag, |ui| {
-                    keep(executor_header(ui, console, executor, status, inner));
+                let mut extras: Vec<FaderFunction> = console.executor(executor).map(|(x, _)| x.options.extras().collect()).unwrap_or_default();
+                extras.truncate((FADER_SLOTS.end() - slot) as usize);
+                covered = extras.len();
+                let span = 1.0 + extras.len() as f32;
+                let width = inner * span + (CARD_CHROME + GAP) * (span - 1.0);
+                card(ui, width, state, fixed, selected, tag, |ui| {
+                    keep(executor_header(ui, console, executor, status, width));
                     if *store_armed {
                         keep(store_here(ui, console, executor, store_armed, inner));
                     }
@@ -1573,18 +1653,50 @@ pub fn executors_window(
                         });
                         return;
                     }
-                    let speed = console.executor(executor).is_some_and(|(x, _)| x.options.fader == FaderFunction::Speed);
-                    let mut level = status.map_or(1.0, |s| s.level);
-                    // Fader ambre quand l'executor est allumé, gris quand il est éteint.
-                    let color = if let State::On(_) = state { theme::EXECUTOR } else { theme::DEFAULT };
-                    let response = theme::fader(ui, &mut level, color, assigned, egui::vec2(fader_width, fader_height))
-                        .on_hover_text(format!("Fader de l'executor {executor}", executor = executor_label(executor)));
-                    if response.changed() {
-                        keep(Some(console.set_fader(executor, level * 100.0)));
+                    let main = console.executor(executor).map_or(FaderFunction::Master, |(x, _)| x.options.fader);
+                    let on = matches!(state, State::On(_));
+                    let label = executor_label(executor);
+                    if extras.is_empty() {
+                        let mut level = status.map_or(1.0, |s| s.level);
+                        let response = fader_column(ui, &mut level, main, on, assigned, None, egui::vec2(fader_width, fader_height))
+                            .on_hover_text(format!("Fader de l'executor {label}"));
+                        if response.changed() {
+                            keep(Some(console.set_fader(executor, level * 100.0)));
+                        }
+                    } else {
+                        // Une colonne par fader, chacune sous le nom de sa fonction.
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = CARD_CHROME + GAP;
+                            // Le nom de la fonction prend sur la hauteur du fader : les cartes restent alignées.
+                            // Large, la carte met ses touches sur une rangée : le fader regagne l'autre.
+                            let regained = if inner < 120.0 { 27.0 } else { 0.0 };
+                            let fader_height = fader_height + regained;
+                            const CAPTION: f32 = 20.0;
+                            let column = egui::vec2(inner, fader_height + 40.0);
+                            let layout = egui::Layout::top_down(egui::Align::Center);
+                            ui.allocate_ui_with_layout(column, layout, |ui| {
+                                let mut level = status.map_or(1.0, |s| s.level);
+                                let size = egui::vec2(fader_width, fader_height - CAPTION);
+                                let response = fader_column(ui, &mut level, main, on, assigned, Some(main.label()), size)
+                                    .on_hover_text(format!("Fader {} de l'executor {label}", main.label()));
+                                if response.changed() {
+                                    keep(Some(console.set_fader(executor, level * 100.0)));
+                                }
+                            });
+                            for (index, function) in extras.iter().enumerate() {
+                                ui.allocate_ui_with_layout(column, layout, |ui| {
+                                    let mut level = status.map_or(function_rest(*function), |s| s.extra_levels[index]);
+                                    let size = egui::vec2(fader_width, fader_height - CAPTION);
+                                    let response = fader_column(ui, &mut level, *function, on, assigned, Some(function.label()), size)
+                                        .on_hover_text(format!("Fader {} de l'executor {label}", function.label()));
+                                    if response.changed() {
+                                        keep(Some(console.set_extra_fader(executor, index, level * 100.0)));
+                                    }
+                                });
+                            }
+                        });
                     }
-                    let value = if speed { format!("× {:.2}", level * 2.0) } else { format!("{:.0} %", level * 100.0) };
-                    ui.label(RichText::new(value).monospace().size(12.0).color(if assigned { theme::TEXT } else { theme::MUTED }));
-                    keep(mode_buttons(ui, console, executor, held, inner));
+                    keep(mode_buttons(ui, console, executor, held, width));
                 });
             }
         });

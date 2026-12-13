@@ -123,6 +123,15 @@ struct ExecutorView {
     auto: String,
     /// Couleur de repère, « #rrggbb ».
     color: Option<String>,
+    /// Faders en plus du principal (la carte s'élargit d'autant).
+    extras: Vec<ExtraFaderView>,
+}
+
+#[derive(Debug, Serialize)]
+struct ExtraFaderView {
+    /// « Master », « Temp », « Vitesse », « Crossfade ».
+    function: &'static str,
+    level: f32,
 }
 
 #[derive(Debug, Serialize)]
@@ -133,7 +142,19 @@ struct GroupView {
 
 pub fn build(console: &Console, snapshot: &Snapshot, show_name: &str) -> State {
     let page = console.page();
+    // Une place recouverte par un executor à plusieurs faders n'a pas de carte.
+    let mut covered = 0;
     let executors = (1..=SLOTS_PER_PAGE)
+        .filter(|slot| {
+            if covered > 0 {
+                covered -= 1;
+                return false;
+            }
+            if *slot <= FADER_SLOTS {
+                covered = console.executor(console.executor_at(*slot)).map_or(0, |(x, _)| x.options.extras().count());
+            }
+            true
+        })
         .map(|slot| {
             let id = console.executor_at(slot);
             executor_view(console, id, slot <= FADER_SLOTS, snapshot.executors.get(&id))
@@ -203,6 +224,7 @@ fn executor_view(console: &Console, id: u32, fader: bool, status: Option<&Execut
         follows: String::new(),
         auto: String::new(),
         color: None,
+        extras: Vec::new(),
     };
     if let Some((number, m)) = console.executor_macro(id) {
         let running = console.macros_in_progress().iter().any(|p| p.number == number);
@@ -236,6 +258,14 @@ fn executor_view(console: &Console, id: u32, fader: bool, status: Option<&Execut
         view.auto = format!("dans {left:.1} s");
     }
     view.fader_function = x.options.fader.label();
+    if fader {
+        view.extras = x
+            .options
+            .extras()
+            .enumerate()
+            .map(|(i, f)| ExtraFaderView { function: f.label(), level: status.map_or(0.0, |s| s.extra_levels[i]) })
+            .collect();
+    }
     view.color = x.options.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
     if sequence.cues.values().any(|c| c.timecode.is_some()) {
         view.follows = match sequence.follows_sound {

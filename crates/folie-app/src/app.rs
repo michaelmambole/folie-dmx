@@ -4005,6 +4005,48 @@ mod tests {
     }
 
     /// Actif, éteint, en fondu : l'état de chaque executor se lit de loin.
+    /// Un executor à deux faders prend la place suivante ; le second a sa fonction.
+    #[test]
+    fn wide_executor_shows_its_extra_fader() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Executors,
+            placement: Placement::at_size(egui::pos2(900.0, 820.0), egui::vec2(1350.0, 700.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2300.0, 1600.0));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 4);
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Fixture 1 At 100");
+        command(&mut harness, "Store Executor 2");
+        command(&mut harness, "ClearAll");
+        let described = |text: &'static str| By::new().predicate(move |n| n.description().as_deref() == Some(text));
+        let number = |h: &Harness<'_, FolieApp>, n: &'static str| {
+            h.query_all(By::new().label(n)).filter(|b| b.rect().min.y > 820.0 && b.rect().min.y < 950.0).count()
+        };
+        assert_eq!(number(&harness, "3"), 1, "la place 3 est visible");
+        let options = folie_show::ExecutorOptions {
+            extra_faders: [Some(folie_show::FaderFunction::Speed), None],
+            fade_all: true,
+            ..Default::default()
+        };
+        harness.state_mut().console.set_executor_options(2, options).unwrap();
+        command(&mut harness, "Go Executor 2");
+        settle(&mut harness);
+        assert_eq!(harness.get_all(described("Fader Master de l'executor 2")).count(), 1);
+        assert_eq!(harness.get_all(described("Fader Vitesse de l'executor 2")).count(), 1);
+        assert_eq!(number(&harness, "3"), 0, "la carte de l'executor 2 recouvre la place 3");
+        harness.get_by_label("× 1.00"); // la vitesse au repos, au milieu
+        let found = harness.query_by_label("Go · mène tout").is_some();
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let image = harness.render().expect("rendu");
+            let window = image::imageops::crop_imm(&image, 900, 820, 1350, 700).to_image();
+            window.save(std::path::Path::new(&dir).join("executors-wide.png")).expect("écriture de l'image");
+        }
+        assert!(found, "repère « mène tout » sur la carte");
+    }
+
     #[test]
     fn executor_state_at_a_glance() {
         let mut workspace = test_workspace();
