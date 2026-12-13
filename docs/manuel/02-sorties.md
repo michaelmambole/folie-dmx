@@ -93,6 +93,12 @@ d'erreurs. Viennent ensuite les réglages Art-Net et sACN, puis :
 - **la grille** : les 512 canaux de l'univers choisi (onglets *Univers 1*, *Univers 2*…).
   Un canal patché est teinté, sa valeur s'affiche, un canal forcé à la main est en rouge.
   Survolez un canal pour savoir à quelle fixture et quel paramètre il appartient ;
+- **la sélection** : un clic choisit un canal (les faders s'y placent). Pour en choisir
+  plusieurs, glissez dans la grille, Maj-clic pour une plage, Cmd-clic (Ctrl sous Windows
+  et Linux) pour en ajouter ou en retirer un. La barre **Sélection** les règle ensemble :
+  un niveau commun en DMX, **Plein**, **Zéro**, **Éventail** (de 0 à 255 dans l'ordre),
+  **Rendre**. Elle affiche la commande équivalente (`Dmx 3 Thru 6 + 10`), et **Ligne de
+  commande** la recopie, prête à recevoir sa valeur ;
 - **les faders** : 16 canaux à la fois (pages ‹ ›). Bouger un fader **force** le canal,
   par-dessus tout le reste ; il apparaît en rouge. Double-clic : plein ou zéro ; clic
   droit : relâcher. **Relâcher les canaux forcés** les rend tous au moteur.

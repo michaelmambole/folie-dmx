@@ -296,6 +296,8 @@ pub struct FolieApp {
     fader_page: usize,
     /// Univers montré par la grille et les faders de la fenêtre Sortie DMX (base 0).
     monitor_universe: usize,
+    /// Canaux choisis dans la grille de Sortie DMX (univers affiché).
+    grid_selection: crate::monitor::GridSelection,
     /// La grille montre ce qui part en mode invité plutôt que ce que Folie calcule.
     monitor_guest: bool,
     selected: Option<u16>,
@@ -394,6 +396,7 @@ impl FolieApp {
             display: DisplayMode::Percent,
             fader_page: 0,
             monitor_universe: 0,
+            grid_selection: Default::default(),
             monitor_guest: false,
             selected: None,
             rate: RateMeter { since: Instant::now(), frame: 0, hz: 0.0 },
@@ -4465,6 +4468,72 @@ mod tests {
         settle(&mut harness);
         assert!(harness.state().snapshot.channel_overrides[0][19].is_none(), "canal rendu au moteur");
         assert!(harness.query_by_label("Relâcher les canaux forcés (1)").is_none());
+    }
+
+    /// Grille de Sortie DMX : glisser choisit une plage, Cmd-clic en ajoute un ; la barre
+    /// Sélection les règle ensemble et donne la commande Dmx équivalente.
+    #[test]
+    fn dmx_grid_selects_several_channels() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Output,
+            placement: Placement::at_size(egui::pos2(40.0, 820.0), egui::vec2(1100.0, 720.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2000.0, 1600.0));
+        settle(&mut harness);
+        let grid = harness.get_by_label("Canaux de l'univers 1").rect();
+        let cell = egui::vec2(grid.width() / 32.0, grid.height() / 16.0);
+        // Centre de la case d'un canal (32 par ligne).
+        let at = |channel: u16| {
+            let i = channel as f32 - 1.0;
+            grid.min + egui::vec2((i % 32.0).floor() * cell.x + cell.x / 2.0, (i / 32.0).floor() * cell.y + cell.y / 2.0)
+        };
+        let button = |pos, pressed, modifiers| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+        let none = egui::Modifiers::NONE;
+        // Glisser de 3 à 6.
+        harness.hover_at(at(3));
+        harness.run_steps(1);
+        harness.event(button(at(3), true, none));
+        harness.run_steps(1);
+        for c in 4..=6 {
+            harness.event(egui::Event::PointerMoved(at(c)));
+            harness.run_steps(1);
+        }
+        harness.event(button(at(6), false, none));
+        harness.run_steps(2);
+        // Cmd-clic sur 10.
+        let command_key = egui::Modifiers::COMMAND;
+        harness.hover_at(at(10));
+        harness.event_modifiers(button(at(10), true, command_key), command_key);
+        harness.event_modifiers(button(at(10), false, command_key), command_key);
+        harness.run_steps(2);
+        let chosen: Vec<u16> = harness.state().grid_selection.channels.iter().copied().collect();
+        assert_eq!(chosen, [3, 4, 5, 6, 10]);
+        harness.get_by_label("5 canaux");
+
+        harness.get_by_label("Plein").click();
+        settle(&mut harness);
+        let forced: Vec<Option<u8>> = [3, 6, 7, 10].iter().map(|c| harness.state().snapshot.channel_overrides[0][c - 1]).collect();
+        assert_eq!(forced, [Some(255), Some(255), None, Some(255)]);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("output-selection.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label("Éventail").click();
+        settle(&mut harness);
+        assert_eq!(harness.state().snapshot.channel_overrides[0][4], Some(128), "canal 5, au milieu");
+
+        harness.get_by_label("Ligne de commande").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().command_line.input, "Dmx 3 Thru 6 + 10 At ");
+        harness.get_by_label("Rendre").click();
+        settle(&mut harness);
+        assert!(harness.state().snapshot.channel_overrides[0].iter().all(Option::is_none));
+        harness.get_by_label("Aucun").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("5 canaux").is_none());
     }
 
     /// Faders DMX : repère bleu de la cue suivante, puis mode « Cue suivante » qui l'édite

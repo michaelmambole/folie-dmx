@@ -654,8 +654,9 @@ impl FolieApp {
                     theme::section(ui, "Grille");
                     for u in 0..count {
                         let label = format!("Univers {}", u + 1);
-                        if ui.selectable_label(u == universe, label).clicked() {
+                        if ui.selectable_label(u == universe, label).clicked() && u != universe {
                             self.monitor_universe = u;
+                            self.grid_selection.clear();
                         }
                     }
                 });
@@ -674,6 +675,13 @@ impl FolieApp {
                 });
                 ui.add_space(4.0);
             }
+            let output = if guest && self.monitor_guest {
+                self.snapshot.guest_output[universe].clone()
+            } else {
+                self.snapshot.output[universe].clone()
+            };
+            let output = &output;
+            self.grid_selection_bar(ui, universe, output);
             let starts: BTreeSet<u16> =
                 self.console.show.patch.fixtures().iter().filter(|f| f.universe == universe).map(|f| f.address).collect();
             let labels = if universe == 0 { self.channel_labels.clone() } else { super::universe_labels(&self.console.show.patch, universe) };
@@ -682,20 +690,81 @@ impl FolieApp {
                 starts: &starts,
                 overrides: &self.snapshot.channel_overrides[universe],
             };
-            let output = if guest && self.monitor_guest {
-                &self.snapshot.guest_output[universe]
-            } else {
-                &self.snapshot.output[universe]
-            };
+            // Glisser choisit des canaux : la grille ne défile qu'à la molette ou par la barre.
             let clicked = egui::ScrollArea::vertical()
                 .auto_shrink(false)
-                .show(ui, |ui| monitor::show(ui, output, &marks, self.display, self.selected))
+                .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL | egui::scroll_area::ScrollSource::SCROLL_BAR)
+                .show(ui, |ui| monitor::show(ui, output, &marks, self.display, &mut self.grid_selection))
                 .inner;
             if let Some(channel) = clicked {
                 self.selected = Some(channel);
                 self.fader_page = (channel as usize - 1) / faders::FADERS_PER_PAGE;
             }
         });
+    }
+
+    /// Plusieurs canaux choisis dans la grille : un niveau commun, plein, zéro, les rendre,
+    /// ou la commande `Dmx` équivalente dans la ligne de commande.
+    fn grid_selection_bar(&mut self, ui: &mut egui::Ui, universe: usize, output: &folie_dmx::Universe) {
+        let channels: Vec<u16> = self.grid_selection.channels.iter().copied().collect();
+        // Toujours là, même vide : la grille ne bouge pas quand la sélection change.
+        let several = channels.len() >= 2;
+        let engine = self.console.engine();
+        let set = |value: u8| channels.iter().for_each(|c| engine.set_channel(universe, *c, value));
+        let command = self.grid_selection.command(universe);
+        let mut to_command_line = false;
+        let mut deselect = false;
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.set_min_height(24.0);
+                theme::section(ui, "Sélection");
+                if !several {
+                    ui.label(egui::RichText::new("plusieurs canaux : glisser dans la grille, Maj-clic pour une plage, Cmd-clic pour en ajouter").color(theme::MUTED));
+                    return;
+                }
+                ui.label(egui::RichText::new(format!("{} canaux", channels.len())).family(theme::medium()));
+                let mut value = output.get(channels[0]).unwrap_or(0);
+                let slider = egui::Slider::new(&mut value, 0..=255).text("DMX");
+                let response = ui.add(slider).on_hover_text("Force tous les canaux choisis à cette valeur");
+                response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(value), "Niveau des canaux choisis"));
+                if response.changed() {
+                    set(value);
+                }
+                if ui.button("Plein").on_hover_text("Tous à 255").clicked() {
+                    set(255);
+                }
+                if ui.button("Zéro").on_hover_text("Tous à 0").clicked() {
+                    set(0);
+                }
+                if ui.button("Éventail").on_hover_text("De 0 à 255, dans l'ordre des canaux").clicked() {
+                    let last = channels.len() - 1;
+                    for (i, c) in channels.iter().enumerate() {
+                        engine.set_channel(universe, *c, (i as f32 * 255.0 / last as f32).round() as u8);
+                    }
+                }
+                if ui.button("Rendre").on_hover_text("Rend ces canaux à Folie").clicked() {
+                    for c in &channels {
+                        engine.send(folie_engine::Command::ReleaseChannel { universe, channel: *c });
+                    }
+                }
+                if ui.button("Ligne de commande").on_hover_text(format!("« {command} At » dans la ligne de commande")).clicked() {
+                    to_command_line = true;
+                }
+                if ui.button("Aucun").on_hover_text("Ne plus choisir de canal").clicked() {
+                    deselect = true;
+                }
+            });
+            let hint = if several { command.as_str() } else { " " };
+            ui.label(egui::RichText::new(hint).size(11.5).color(theme::MUTED));
+        });
+        ui.add_space(4.0);
+        if to_command_line {
+            self.command_line.input = format!("{command} At ");
+        }
+        if deselect {
+            self.grid_selection.clear();
+        }
     }
 
     /// Carte d'état de la sortie : interface, fréquence, erreurs, légende de la grille,
