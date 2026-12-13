@@ -62,7 +62,7 @@ impl Console {
         let mut results = Vec::new();
         for command in commands {
             for line in crate::osc_out::split_commands(&command) {
-                results.push(self.execute(&line));
+                results.push(self.execute_unattended(&line));
             }
         }
         results

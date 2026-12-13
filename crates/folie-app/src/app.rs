@@ -661,6 +661,7 @@ impl FolieApp {
                     }
                 }
                 self.output_chip(ui);
+                self.forced_chip(ui);
             })
             .response
             .rect;
@@ -764,6 +765,19 @@ impl FolieApp {
             self.console.set_grand_master(wanted / 100.0);
             // Affiché tout de suite, sans attendre la trame suivante du moteur.
             self.snapshot.grand_master = wanted / 100.0;
+        }
+    }
+
+    /// Canaux forcés à la main (faders de Sortie DMX, commande `Dmx`) : on ne les oublie pas.
+    fn forced_chip(&mut self, ui: &mut egui::Ui) {
+        let forced: usize = self.snapshot.channel_overrides.iter().map(|u| u.iter().flatten().count()).sum();
+        if forced == 0 {
+            return;
+        }
+        let label = if forced > 1 { format!("{forced} canaux forcés") } else { "1 canal forcé".to_string() };
+        let help = "Canaux DMX forcés par-dessus tout (Sortie DMX, commande Dmx) ; clic : les rendre tous";
+        if theme::status_chip(ui, crate::icons::DMX, &label, Some(theme::DANGER)).on_hover_text(help).clicked() {
+            self.console.engine().send(folie_engine::Command::ReleaseAllChannels);
         }
     }
 
@@ -4393,6 +4407,26 @@ mod tests {
         command(&mut harness, "Blind Off");
         command(&mut harness, "Go");
         assert_eq!(output(&harness, 16), 204, "la cue 2 retouchée : 80 %");
+    }
+
+    #[test]
+    fn dmx_command_shows_forced_channels_in_the_top_bar() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(1600.0, 900.0));
+        let feedback = |h: &Harness<'_, FolieApp>| h.state().command_line.feedback.clone().map(|f| f.1).unwrap_or_default();
+        command(&mut harness, "Dmx 1 Thru 3 + 2.10 At 0 Thru 255");
+        settle(&mut harness);
+        assert!(feedback(&harness).contains("4 canaux forcés de 0 à 255"), "{}", feedback(&harness));
+        assert_eq!(output(&harness, 3), 170);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("dmx-forced-chip.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label("4 canaux forcés").click();
+        settle(&mut harness);
+        assert!(harness.state().snapshot.channel_overrides.iter().all(|u| u.iter().all(Option::is_none)));
+        assert!(harness.query_by_label("4 canaux forcés").is_none());
     }
 
     #[test]

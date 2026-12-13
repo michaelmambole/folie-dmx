@@ -49,6 +49,8 @@ pub enum Command {
     SetChannel { universe: usize, channel: u16, value: u8 },
     /// Rend un canal forcé à son fonctionnement normal.
     ReleaseChannel { universe: usize, channel: u16 },
+    /// Rend tous les canaux forcés, de tous les univers.
+    ReleaseAllChannels,
     /// Valeur 16 bits d'un paramètre de fixture.
     SetAttribute { key: ParamKey, value: u16 },
     /// Rend un paramètre à sa valeur par défaut.
@@ -354,7 +356,12 @@ impl Engine {
         while let Ok(command) = self.rx.try_recv() {
             match command {
                 Command::SetChannel { universe, channel, value } => {
+                    // Un univers que rien n'a encore ouvert (pas de fixture patchée) : on l'ouvre.
+                    self.ensure_universes(universe + 1);
                     self.set_override(universe, channel, Some(value))
+                }
+                Command::ReleaseAllChannels => {
+                    self.state.channel_overrides.iter_mut().for_each(|o| o.fill(None));
                 }
                 Command::ReleaseChannel { universe, channel } => {
                     self.set_override(universe, channel, None)

@@ -147,7 +147,7 @@ impl Console {
             lines.extend(split_commands(&command));
         }
         self.cues_seen.retain(|executor, _| snapshot.executors.contains_key(executor));
-        lines.iter().map(|line| self.execute(line)).collect()
+        lines.iter().map(|line| self.execute_unattended(line)).collect()
     }
 }
 

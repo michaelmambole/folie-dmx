@@ -94,6 +94,8 @@ pub enum Keyword {
     Step,
     Transition,
     Fader,
+    Dmx,
+    Universe,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
@@ -123,7 +125,7 @@ pub(crate) const ALIASES: [(&str, Keyword); 18] = [
     ("tr", Keyword::Tracking),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 54] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 56] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -178,6 +180,8 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 54] = [
     ("step", Keyword::Step),
     ("transition", Keyword::Transition),
     ("fader", Keyword::Fader),
+    ("dmx", Keyword::Dmx),
+    ("universe", Keyword::Universe),
 ];
 
 impl Keyword {
@@ -237,6 +241,8 @@ impl Keyword {
             Self::Step => "Step",
             Self::Transition => "Transition",
             Self::Fader => "Fader",
+            Self::Dmx => "Dmx",
+            Self::Universe => "Universe",
         }
     }
 
@@ -266,6 +272,8 @@ enum Token {
     Number(String),
     Plus,
     Minus,
+    /// `%` après un nombre.
+    Percent,
     Text(String),
 }
 
@@ -284,6 +292,10 @@ fn tokenize(line: &str) -> Result<Vec<Token>, SyntaxError> {
             '-' => {
                 chars.next();
                 tokens.push(Token::Minus);
+            }
+            '%' => {
+                chars.next();
+                tokens.push(Token::Percent);
             }
             '"' => {
                 chars.next();
@@ -518,6 +530,61 @@ pub enum Command {
     Step(StepCommand),
     /// `Store Preset 1.5 Fan` : preset en éventail, celui des valeurs de la sélection.
     StoreFan { family: FeatureGroup, number: u32, name: Option<String> },
+    /// `Dmx 1 Thru 12 At 255` : force des canaux DMX par-dessus tout, pour essayer.
+    /// `channels` absent : `Dmx Off`, tous les canaux forcés.
+    Dmx { channels: Option<Vec<DmxAddress>>, action: DmxAction },
+}
+
+/// Un canal DMX : univers à partir de 1, canal de 1 à 512.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DmxAddress {
+    pub universe: u32,
+    pub channel: u16,
+}
+
+impl DmxAddress {
+    /// Rang de l'adresse tous univers confondus : une plage peut passer d'un univers au suivant.
+    fn linear(self) -> i64 {
+        (i64::from(self.universe) - 1) * 512 + i64::from(self.channel) - 1
+    }
+
+    fn from_linear(i: i64) -> Self {
+        Self { universe: (i / 512 + 1) as u32, channel: (i % 512 + 1) as u16 }
+    }
+}
+
+impl std::fmt::Display for DmxAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.universe, self.channel)
+    }
+}
+
+/// Ce que `Dmx` fait des canaux.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DmxAction {
+    /// Force les canaux : une valeur, ou un éventail de `from` à `to` (puis `back`).
+    Set { from: u8, to: Option<u8>, back: Option<u8> },
+    /// Rend les canaux au moteur.
+    Release,
+}
+
+impl DmxAction {
+    /// Valeurs des `count` canaux, dans l'ordre : l'éventail est linéaire, aller puis retour.
+    pub fn values(self, count: usize) -> Vec<u8> {
+        let Self::Set { from, to, back } = self else { return Vec::new() };
+        let lerp = |a: u8, b: u8, t: f32| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+        (0..count)
+            .map(|i| {
+                let t = if count > 1 { i as f32 / (count - 1) as f32 } else { 0.0 };
+                match (to, back) {
+                    (None, _) => from,
+                    (Some(to), None) => lerp(from, to, t),
+                    (Some(to), Some(_)) if t <= 0.5 => lerp(from, to, t * 2.0),
+                    (Some(to), Some(back)) => lerp(to, back, t * 2.0 - 1.0),
+                }
+            })
+            .collect()
+    }
 }
 
 /// `Step …` : agit sur les pas du dernier effet du programmer.
@@ -558,6 +625,116 @@ impl Parser {
         } else {
             false
         }
+    }
+
+    /// `%` facultatif après une valeur.
+    fn eat_percent(&mut self) -> bool {
+        let percent = self.peek() == Some(&Token::Percent);
+        self.position += usize::from(percent);
+        percent
+    }
+
+    /// Une adresse DMX : `17` (dans l'univers `universe`) ou `2.17`.
+    fn dmx_address(&mut self, universe: u32) -> Result<DmxAddress, SyntaxError> {
+        let text = self.number("adresse DMX")?;
+        let invalid = || SyntaxError(format!("adresse DMX invalide : {text} (17, ou 2.17 pour l'univers 2)"));
+        let (universe, channel) = match text.split_once('.') {
+            Some((u, c)) => (u.parse().map_err(|_| invalid())?, c.parse::<u16>().map_err(|_| invalid())?),
+            None => (universe, text.parse::<u16>().map_err(|_| invalid())?),
+        };
+        if universe == 0 {
+            return Err(SyntaxError(format!("univers 0 : les univers comptent à partir de 1 ({text})")));
+        }
+        if !(1..=512).contains(&channel) {
+            return Err(SyntaxError(format!("canal hors limites : {channel} (1 à 512)")));
+        }
+        Ok(DmxAddress { universe, channel })
+    }
+
+    /// `1 Thru 12 + 20 - 5`, `2.1 Thru 2.512`, `Universe 2` : les canaux, dans l'ordre tapé,
+    /// sans doublon. Un numéro seul reste dans l'univers de l'adresse précédente.
+    fn dmx_channels(&mut self) -> Result<Vec<DmxAddress>, SyntaxError> {
+        let mut channels: Vec<DmxAddress> = Vec::new();
+        let mut universe = 1;
+        let mut add = true;
+        loop {
+            let range: Vec<DmxAddress> = if self.eat(Keyword::Universe) {
+                universe = self.integer("numéro d'univers")?;
+                if universe == 0 {
+                    return Err(SyntaxError("les univers comptent à partir de 1".into()));
+                }
+                (1..=512).map(|channel| DmxAddress { universe, channel }).collect()
+            } else {
+                let first = self.dmx_address(universe)?;
+                universe = first.universe;
+                if self.eat(Keyword::Thru) {
+                    let last = self.dmx_address(universe)?;
+                    universe = last.universe;
+                    let (a, b) = (first.linear(), last.linear());
+                    let step: i64 = if b >= a { 1 } else { -1 };
+                    std::iter::successors(Some(a), |i| (*i != b).then_some(i + step)).map(DmxAddress::from_linear).collect()
+                } else {
+                    vec![first]
+                }
+            };
+            if add {
+                for address in range {
+                    if !channels.contains(&address) {
+                        channels.push(address);
+                    }
+                }
+            } else {
+                channels.retain(|c| !range.contains(c));
+            }
+            match self.peek() {
+                Some(Token::Plus) => add = true,
+                Some(Token::Minus) => add = false,
+                Some(Token::Number(_)) => return Err(SyntaxError("utiliser + ou - entre deux adresses".into())),
+                _ => break,
+            }
+            self.position += 1;
+        }
+        if channels.is_empty() {
+            return Err(SyntaxError("aucun canal DMX".into()));
+        }
+        Ok(channels)
+    }
+
+    /// Une valeur DMX : 0 à 255, `Full` (255), ou un pourcentage suivi de `%`.
+    fn dmx_value(&mut self) -> Result<u8, SyntaxError> {
+        if self.eat(Keyword::Full) {
+            return Ok(255);
+        }
+        let text = self.number("valeur DMX (0 à 255, 50 % ou Full)")?;
+        let value: f32 = text.parse().map_err(|_| SyntaxError(format!("valeur invalide : {text}")))?;
+        if self.eat_percent() {
+            if !(0.0..=100.0).contains(&value) {
+                return Err(SyntaxError(format!("pourcentage hors limites : {value} (0 à 100)")));
+            }
+            return Ok((value * 2.55).round() as u8);
+        }
+        if !(0.0..=255.0).contains(&value) || value.fract() != 0.0 {
+            return Err(SyntaxError(format!("valeur DMX hors limites : {text} (0 à 255, ou 50 % en pourcentage)")));
+        }
+        Ok(value as u8)
+    }
+
+    /// `Dmx 1 Thru 12 At 255`, `Dmx 2.1 Thru 2.12 At 0 Thru 255`, `Dmx 17 Off`, `Dmx Off`.
+    fn dmx(&mut self) -> Result<Command, SyntaxError> {
+        if self.eat(Keyword::Off) {
+            return Ok(Command::Dmx { channels: None, action: DmxAction::Release });
+        }
+        let channels = Some(self.dmx_channels()?);
+        if self.eat(Keyword::Off) {
+            return Ok(Command::Dmx { channels, action: DmxAction::Release });
+        }
+        if !self.eat(Keyword::At) {
+            return Err(SyntaxError("Dmx 1 Thru 12 At 255 ou Dmx 1 Thru 12 Off attendu".into()));
+        }
+        let from = self.dmx_value()?;
+        let to = if self.eat(Keyword::Thru) { Some(self.dmx_value()?) } else { None };
+        let back = if to.is_some() && self.eat(Keyword::Thru) { Some(self.dmx_value()?) } else { None };
+        Ok(Command::Dmx { channels, action: DmxAction::Set { from, to, back } })
     }
 
     fn number(&mut self, what: &str) -> Result<String, SyntaxError> {
@@ -747,6 +924,7 @@ impl Parser {
             return Ok(100.0);
         }
         let text = self.number("valeur (0 à 100 ou Full)")?;
+        self.eat_percent();
         let percent: f32 = text.parse().map_err(|_| SyntaxError(format!("valeur invalide : {text}")))?;
         if !(0.0..=100.0).contains(&percent) {
             return Err(SyntaxError(format!("valeur hors limites : {percent} (0 à 100)")));
@@ -1033,6 +1211,10 @@ impl Parser {
             Some(Token::Keyword(Keyword::Oops)) => {
                 self.position += 1;
                 Command::Oops
+            }
+            Some(Token::Keyword(Keyword::Dmx)) => {
+                self.position += 1;
+                self.dmx()?
             }
             Some(Token::Keyword(Keyword::GrandMaster)) => {
                 self.position += 1;

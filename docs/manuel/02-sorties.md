@@ -100,6 +100,14 @@ d'erreurs. Viennent ensuite les réglages Art-Net et sACN, puis :
 Les faders servent à essayer un appareil canal par canal, ou à dépanner. Le mode
 **Cue suivante** est décrit au chapitre des cues.
 
+La ligne de commande force aussi des canaux, plusieurs à la fois, en valeurs DMX :
+`Dmx 17 At 255`, `Dmx 1 Thru 12 At 50 %`, `Dmx 2.1 Thru 2.24 At 0 Thru 255` (un éventail sur
+l'univers 2), `Dmx Universe 2 At 0`. `Dmx Off` les rend tous. Au-delà de 64 canaux allumés
+d'un coup, Folie demande de valider la commande une seconde fois. Tant que des canaux sont
+forcés, une pastille rouge les compte dans la barre du haut ; un clic les rend tous.
+Comme toute commande, `Dmx` marche aussi depuis la télécommande, en OSC (`/folie/cmd`) ou
+dans une macro : pratique pour essayer un projecteur au pied de l'appareil, téléphone en main.
+
 ## Art-Net
 
 Art-Net transporte le DMX sur un réseau Ethernet ou Wi-Fi, vers des boîtiers appelés

@@ -409,6 +409,31 @@ le casque.
 
 Les destinations se règlent dans le menu Télécommande.
 
+## Forcer des canaux DMX
+
+Pour essayer une adresse ou un appareil sans le patcher. Les valeurs sont en DMX (0 à 255),
+ou en pourcentage avec `%`. Une adresse s'écrit `17` (univers 1) ou `2.17` (univers 2) ;
+un numéro seul reste dans l'univers de l'adresse précédente.
+
+| Commande | Effet |
+|---|---|
+| `Dmx 17 At 255` | force le canal 17 de l'univers 1 à 255 |
+| `Dmx 1 Thru 12 + 20 At 50 %` | les canaux 1 à 12 et 20, à 50 % (128) |
+| `Dmx 2.1 Thru 24 At Full` | les canaux 1 à 24 de l'univers 2, à 255 |
+| `Dmx 1 Thru 12 At 0 Thru 255` | un éventail de 0 à 255 sur les 12 canaux |
+| `Dmx Universe 2 At 0` | tout l'univers 2 à 0 |
+| `Dmx 1 Thru 12 Off` | rend ces canaux à Folie |
+| `Dmx Off` | rend tous les canaux forcés |
+
+Un canal forcé passe par-dessus tout : programmer, executors, Grand Master. Seul le
+Blackout le coupe. Il reste forcé jusqu'à `Dmx Off`, jusqu'à ce que le programmer soit vidé,
+ou jusqu'à **Relâcher les canaux forcés** (fenêtre Sortie DMX). La barre du haut compte
+les canaux forcés ; un clic sur cette pastille les rend tous.
+
+Plus de 64 canaux allumés d'un coup (strobes, moteurs, fumée…) : Folie demande de valider
+la même commande une seconde fois (flèche haut puis Entrée). Une macro, la commande d'une
+cue ou un marqueur de son l'envoient directement.
+
 ## Interfaces DMX
 
 L'interface se choisit dans la pastille de sortie (en haut à droite) ou par le bouton

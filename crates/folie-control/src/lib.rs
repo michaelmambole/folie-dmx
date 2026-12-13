@@ -11,6 +11,7 @@ pub mod completion;
 pub mod cue_copy;
 pub mod cue_edit;
 pub mod cues;
+pub mod dmx;
 pub mod effects;
 pub mod gels;
 pub mod highlight;
@@ -264,6 +265,10 @@ pub struct Console {
     macro_runs: Vec<macros::MacroRun>,
     /// Pendant la lecture des macros : une macro lancée par une ligne attend l'image suivante.
     macro_ticking: bool,
+    /// Ligne `Dmx` en attente d'une seconde validation (beaucoup de canaux d'un coup).
+    dmx_pending: Option<String>,
+    /// Lignes jouées par une cue ou un marqueur de son : pas de seconde validation.
+    unattended: bool,
     /// Cue en cours de chaque executor à l'image précédente : une cue qui part joue sa commande.
     cues_seen: HashMap<u32, Option<usize>>,
     /// Dernier temps reçu de chaque source (timecode MIDI, lecture d'un son), en secondes.
@@ -304,6 +309,8 @@ impl Console {
             master_taps: Default::default(),
             macro_runs: Vec::new(),
             macro_ticking: false,
+            dmx_pending: None,
+            unattended: false,
             cues_seen: HashMap::new(),
             times: HashMap::new(),
             sound_requests: Vec::new(),
@@ -779,10 +786,34 @@ impl Console {
         if command == Command::Oops {
             return self.oops();
         }
+        // Beaucoup de canaux DMX allumés d'un coup : la même ligne, une seconde fois.
+        let line_text = line.trim().to_string();
+        let pending = self.dmx_pending.take();
+        if let Command::Dmx { channels: Some(channels), action } = &command
+            && Self::dmx_needs_confirmation(channels, *action)
+            && !self.macro_ticking
+            && !self.unattended
+            && pending.as_ref() != Some(&line_text)
+        {
+            self.dmx_pending = Some(line_text);
+            return invalid(format!(
+                "{} canaux d'un coup : validez la même commande une seconde fois pour les forcer",
+                channels.len()
+            ));
+        }
         self.checkpoint(None);
         let result = self.run(command);
         self.checkpoint(Some(line.trim()));
         self.sync_highlight();
+        result
+    }
+
+    /// Ligne jouée sans personne au clavier (commande d'une cue, marqueur de son) :
+    /// pas de seconde validation.
+    pub(crate) fn execute_unattended(&mut self, line: &str) -> Result<Outcome, CommandError> {
+        self.unattended = true;
+        let result = self.execute(line);
+        self.unattended = false;
         result
     }
 
@@ -817,6 +848,7 @@ impl Console {
             }
             Command::Wings(wings) => Ok(self.set_spreading(self.spreading.shape, wings)),
             Command::Step(step) => self.step_command(step),
+            Command::Dmx { channels, action } => self.dmx(channels, action),
             Command::StoreFan { family, number, name } => self.store_fan_preset(family, number, name),
             Command::ProgTime { on, fade, delay } => {
                 let current = self.prog_time;
