@@ -3,7 +3,8 @@
 
 use eframe::egui::{self, Color32, RichText, Sense, vec2};
 use folie_control::{CommandError, Console, Outcome};
-use folie_show::{Effect, EffectRate, Waveform, effects::templates};
+use folie_fixture::{Attribute, FeatureGroup};
+use folie_show::{Effect, EffectRate, Step, Waveform, effects::templates};
 
 use crate::theme;
 
@@ -23,6 +24,57 @@ fn paint_wave(painter: &egui::Painter, rect: egui::Rect, wave: Waveform, duty: f
         })
         .collect();
     painter.add(egui::Shape::line(points, egui::Stroke::new(1.5, color)));
+}
+
+/// Aperçu d'une suite de pas : des marches, reliées par une pente pendant la transition.
+fn paint_steps(painter: &egui::Painter, rect: egui::Rect, count: usize, transition: f32, color: Color32) {
+    let levels = [0.15, 0.85, 0.45, 1.0, 0.3, 0.7];
+    let level = |i: usize| levels[i % count.min(levels.len()).max(1)];
+    let width = rect.width() / count.max(1) as f32;
+    let y = |l: f32| rect.bottom() - rect.height() * l;
+    let mut points = Vec::new();
+    for i in 0..count {
+        let x = rect.left() + width * i as f32;
+        let previous = level((i + count - 1) % count);
+        points.push(egui::pos2(x, y(previous)));
+        points.push(egui::pos2(x + width * transition.clamp(0.0, 100.0) / 100.0, y(level(i))));
+        points.push(egui::pos2(x + width, y(level(i))));
+    }
+    painter.add(egui::Shape::line(points, egui::Stroke::new(1.5, color)));
+}
+
+/// Couleur d'un pas fait de valeurs de mélange rouge, vert, bleu (et blanc) ; `None` sinon.
+fn step_color(values: &[(Attribute, f32)]) -> Option<Color32> {
+    let get = |name: &str| values.iter().find(|(a, _)| *a == Attribute::ColorMix(name.into())).map(|(_, v)| *v / 100.0);
+    let (r, g, b) = (get("Red"), get("Green"), get("Blue"));
+    if r.is_none() && g.is_none() && b.is_none() {
+        return None;
+    }
+    let w = get("White").unwrap_or(0.0);
+    let channel = |c: Option<f32>| ((c.unwrap_or(0.0) + w).min(1.0) * 255.0) as u8;
+    Some(Color32::from_rgb(channel(r), channel(g), channel(b)))
+}
+
+/// Nom court d'un pas : le preset, ou les valeurs qu'il donne.
+fn step_label(step: &Step, presets: &[(FeatureGroup, u32, String)]) -> String {
+    match step {
+        Step::Preset(family, number) => {
+            let name = presets.iter().find(|(f, n, _)| f == family && n == number).map(|(_, _, name)| name.as_str());
+            match name {
+                Some(name) if !name.is_empty() => name.to_string(),
+                Some(_) => format!("{} {number}", family.label()),
+                None => format!("{} {number} (absent)", family.label()),
+            }
+        }
+        Step::Values(values) if step_color(values).is_some() => "couleur".to_string(),
+        Step::Values(values) => {
+            let mut parts: Vec<String> = values.iter().take(2).map(|(a, v)| format!("{} {v:.0} %", a.label())).collect();
+            if values.len() > 2 {
+                parts.push("…".into());
+            }
+            parts.join(" · ")
+        }
+    }
 }
 
 /// Carte du tempo : BPM en grand, voyant violet sur chaque temps, touche Tap.
@@ -101,9 +153,11 @@ fn template_tile(ui: &mut egui::Ui, number: u32, template: &Effect) -> egui::Res
         egui::FontId::new(13.0, theme::medium()),
         theme::TEXT,
     );
+    let wave = egui::Rect::from_min_size(egui::pos2(inner.right() - 46.0, inner.bottom() - 12.0), vec2(46.0, 12.0));
     if let Some(line) = template.lines.first() {
-        let wave = egui::Rect::from_min_size(egui::pos2(inner.right() - 46.0, inner.bottom() - 12.0), vec2(46.0, 12.0));
         paint_wave(&painter, wave, line.waveform, line.duty, theme::EFFECT);
+    } else if !template.steps.is_empty() {
+        paint_steps(&painter, wave, template.steps.len(), template.transition, theme::EFFECT);
     }
     let label = format!("{number} {}", template.name);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
@@ -277,13 +331,16 @@ struct CardActions {
     changed: bool,
     stop: bool,
     to_pool: bool,
+    /// Ajouter un pas fait des valeurs du programmer.
+    capture: bool,
 }
 
 /// Carte d'un effet en cours : nom, cibles, Au pool, Arrêter, réglages, une ligne par attribut.
-fn effect_card(ui: &mut egui::Ui, index: usize, effect: &mut Effect) -> CardActions {
+fn effect_card(ui: &mut egui::Ui, index: usize, effect: &mut Effect, presets: &[(FeatureGroup, u32, String)]) -> CardActions {
     let mut stop = false;
     let mut to_pool = false;
     let mut changed = false;
+    let mut capture = false;
     let frame = egui::Frame::new().fill(theme::SURFACE_1).stroke(egui::Stroke::new(1.0, theme::LINE)).inner_margin(egui::Margin { left: 14, right: 12, top: 10, bottom: 10 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -300,11 +357,87 @@ fn effect_card(ui: &mut egui::Ui, index: usize, effect: &mut Effect) -> CardActi
         });
         ui.add_space(4.0);
         changed |= effect_settings(ui, index, effect);
+        let (steps_changed, wants_capture) = steps_row(ui, effect, presets);
+        changed |= steps_changed;
+        capture = wants_capture;
     });
     // Liseré violet à gauche : c'est un effet.
     let r = frame.response.rect;
     ui.painter().rect_filled(egui::Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, theme::EFFECT);
-    CardActions { changed, stop, to_pool }
+    CardActions { changed, stop, to_pool, capture }
+}
+
+/// Rangée des pas d'un effet : un par case, à retirer d'un clic ; ajout d'un preset ou des
+/// valeurs du programmer ; transition. Renvoie (changé, ajouter un pas du programmer).
+fn steps_row(ui: &mut egui::Ui, effect: &mut Effect, presets: &[(FeatureGroup, u32, String)]) -> (bool, bool) {
+    let mut changed = false;
+    let mut capture = false;
+    let mut remove = None;
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        let label = ui.label(RichText::new("Pas").color(theme::MUTED));
+        let help = "Comme les phasers de grandMA3 : l'effet passe d'un pas à l'autre sur un cycle, chaque fixture décalée selon l'éventail";
+        label.on_hover_text(help);
+        for (step_index, step) in effect.steps.iter().enumerate() {
+            let text = format!("{} {}", step_index + 1, step_label(step, presets));
+            let button = egui::Button::new(RichText::new(format!("{text}  ×")).size(12.5))
+                .stroke(egui::Stroke::new(1.0, theme::EFFECT.gamma_multiply(0.6)));
+            let response = ui.add(button).on_hover_text(format!("Retirer le pas {}", step_index + 1));
+            if let Step::Values(values) = step
+                && let Some(color) = step_color(values)
+            {
+                let r = response.rect;
+                let swatch = egui::Rect::from_min_size(egui::pos2(r.left() + 4.0, r.bottom() - 5.0), vec2(r.width() - 8.0, 3.0));
+                ui.painter().rect_filled(swatch, 1.0, color);
+            }
+            if response.clicked() {
+                remove = Some(step_index);
+            }
+        }
+        ui.menu_button("+ Preset", |ui| {
+            theme::menu_fields(ui);
+            if presets.is_empty() {
+                ui.label(RichText::new("Aucun preset dans le show").color(theme::MUTED));
+            }
+            let mut families: Vec<FeatureGroup> = presets.iter().map(|(f, _, _)| *f).collect();
+            families.dedup();
+            for family in families {
+                ui.menu_button(family.label(), |ui| {
+                    for (_, number, name) in presets.iter().filter(|(f, _, _)| *f == family) {
+                        let text = if name.is_empty() { number.to_string() } else { format!("{number} {name}") };
+                        if ui.button(text).clicked() {
+                            effect.steps.push(Step::Preset(family, *number));
+                            changed = true;
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        })
+        .response
+        .on_hover_text("Ajouter un pas : un preset du show (s'il change, l'effet suit)");
+        capture = ui
+            .button("+ Programmer")
+            .on_hover_text("Ajouter un pas : les valeurs que le programmer donne aux cibles de l'effet")
+            .clicked();
+        if !effect.steps.is_empty() {
+            ui.add_space(8.0);
+            let label = ui.label(RichText::new("Transition").color(theme::MUTED));
+            changed |= ui
+                .add(egui::DragValue::new(&mut effect.transition).range(0.0..=100.0).suffix(" %"))
+                .labelled_by(label.id)
+                .on_hover_text("Part de chaque pas passée à glisser depuis le précédent : 0 saute, 100 ne s'arrête jamais")
+                .changed();
+        }
+        if effect.steps.len() == 1 {
+            ui.label(RichText::new("Encore un pas pour que l'effet joue").size(11.5).color(theme::MUTED));
+        }
+    });
+    if let Some(step_index) = remove {
+        effect.steps.remove(step_index);
+        changed = true;
+    }
+    (changed, capture)
 }
 
 pub fn effects_window(ui: &mut egui::Ui, console: &mut Console) -> Action {
@@ -357,9 +490,15 @@ pub fn effects_window(ui: &mut egui::Ui, console: &mut Console) -> Action {
     let mut changed = false;
     let mut remove = None;
     let mut to_pool = None;
+    let mut capture = None;
+    let presets: Vec<(FeatureGroup, u32, String)> =
+        console.show.presets.iter().map(|((family, number), preset)| (*family, *number, preset.name.clone())).collect();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for (index, effect) in console.programmer_effects_mut().iter_mut().enumerate() {
-            let card = effect_card(ui, index, effect);
+            let card = effect_card(ui, index, effect, &presets);
+            if card.capture {
+                capture = Some(index);
+            }
             changed |= card.changed;
             if card.stop {
                 remove = Some(index);
@@ -372,6 +511,9 @@ pub fn effects_window(ui: &mut egui::Ui, console: &mut Console) -> Action {
     });
     if let Some(index) = to_pool {
         action = Some(console.store_effect_in_pool(index));
+    }
+    if let Some(index) = capture {
+        action = Some(console.add_effect_step_from_programmer(index));
     }
     if let Some(index) = remove {
         console.remove_effect(index);

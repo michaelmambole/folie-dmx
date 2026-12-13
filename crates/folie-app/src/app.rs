@@ -3676,6 +3676,53 @@ mod tests {
         harness.get_by_label("1 cue");
     }
 
+    /// Effet à pas, comme un phaser de grandMA3 : un modèle, un preset, les valeurs du programmer.
+    #[test]
+    fn step_effects_between_presets() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Effects,
+            placement: Placement::at_size(egui::pos2(1520.0, 40.0), egui::vec2(620.0, 700.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2200.0, 1000.0));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 4);
+        command(&mut harness, r#"Fixture 1 Thru 4 Attribute "Red" At 100"#);
+        command(&mut harness, r#"Store Preset 4.1 "Rouge""#);
+
+        harness.get_by_label("8 Pas couleurs").click();
+        settle(&mut harness);
+        let steps = |h: &Harness<'_, FolieApp>| h.state().console.programmer_effects()[0].steps.clone();
+        assert_eq!(steps(&harness).len(), 3);
+        assert_eq!(harness.state().snapshot.running_effects, 1);
+        harness.get_by_label("1 couleur  ×");
+
+        harness.get_by_label("+ Preset").click();
+        harness.run_steps(2);
+        harness.get_by_label("Couleur").hover();
+        harness.run_steps(2);
+        harness.get_by_label("1 Rouge").click();
+        settle(&mut harness);
+        assert_eq!(steps(&harness)[3], folie_show::Step::Preset(folie_fixture::FeatureGroup::Color, 1));
+        harness.get_by_label("4 Rouge  ×");
+
+        harness.get_by_label("+ Programmer").click();
+        settle(&mut harness);
+        let folie_show::Step::Values(values) = &steps(&harness)[4] else { panic!("pas de valeurs") };
+        assert!(values.contains(&(folie_fixture::Attribute::ColorMix("Red".into()), 100.0)), "{values:?}");
+        harness.get_by_label("Pas 5 de « Pas couleurs » : les valeurs du programmer");
+
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("effects-steps.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+
+        harness.get_by_label("1 couleur  ×").click();
+        settle(&mut harness);
+        assert_eq!(steps(&harness).len(), 4, "un clic retire le pas");
+    }
+
     #[test]
     fn effects_window() {
         let mut workspace = test_workspace();

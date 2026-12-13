@@ -290,7 +290,7 @@ d'intensité, un arc-en-ciel. La fenêtre **Effets** (Cmd 7 / Ctrl 7) les rassem
   (ses options, rubrique **Tempo**).
 - **Modèles** : sélectionnez des fixtures puis cliquez un modèle, ou tapez `Effect 4`.
   1 Sinus dimmer, 2 Chenillard, 3 Vague, 4 Cercle, 5 Arc-en-ciel, 6 Pulse,
-  7 Scintillement.
+  7 Scintillement, 8 Pas couleurs.
 - **En cours dans le programmer** : chaque effet lancé, avec ses réglages :
   - **Vitesse** : en temps du tempo, ou en hertz ;
   - **Éventail** : le décalage de phase d'une fixture à l'autre, et sa forme
@@ -305,6 +305,27 @@ d'intensité, un arc-en-ciel. La fenêtre **Effets** (Cmd 7 / Ctrl 7) les rassem
     valeur actuelle), l'amplitude (« de… à… ») et la **phase**.
 - **Au pool** range l'effet réglé dans **Mes effets**, pour le relancer d'un clic.
   **Arrêter** l'arrête.
+
+**Effets à pas.** Comme les phasers de grandMA3, un effet peut aussi passer d'un état à
+un autre : la rangée **Pas** de chaque effet en cours les aligne, et l'effet les joue
+l'un après l'autre sur un cycle, chaque fixture décalée selon l'éventail.
+
+![Le modèle Pas couleurs : trois pas rouge, vert, bleu sur les lyres.](captures/effets-pas.png){width=80%}
+
+- **+ Preset** ajoute un pas qui est un preset du show, de n'importe quelle famille :
+  trois presets de couleur font un chenillard de couleurs en un seul effet. C'est une
+  référence vivante : modifier le preset modifie l'effet, et chaque fixture prend ses
+  propres valeurs du preset.
+- **+ Programmer** ajoute un pas fait des valeurs que le programmer donne aux cibles de
+  l'effet : réglez une position, ajoutez-la, réglez la suivante… pour dessiner un
+  parcours.
+- Un clic sur un pas le retire.
+- **Transition** : la part de chaque pas passée à glisser depuis le précédent. À 0 %,
+  l'effet saute d'un pas à l'autre ; à 100 %, il glisse sans jamais s'arrêter.
+- Il faut au moins deux pas. Un paramètre qu'un pas ne touche pas garde, pendant ce
+  pas, la valeur qui est sous l'effet. Vitesse, éventail, ailes, blocs et fondus
+  valent aussi pour les pas, et un effet peut avoir à la fois des pas et des lignes
+  d'onde.
 
 Les effets du programmer apparaissent aussi en pastilles violettes dans le Programmer ;
 un clic sur une pastille arrête l'effet. Un effet présent dans le programmer est

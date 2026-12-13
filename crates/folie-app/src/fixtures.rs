@@ -670,10 +670,22 @@ let ofl = library.ofl();
         // Paramètres animés par un effet du programmer : quel effet, et sa plage.
         let mut animated: BTreeMap<ParamKey, EffectMark> = BTreeMap::new();
         for effect in console.programmer_effects() {
-            let instance = folie_control::effects::instance(effect, 0, &console.show.patch);
-            for (line, played) in effect.lines.iter().zip(instance.lines) {
+            let instance = folie_control::effects::instance(effect, 0, &console.show.patch, &console.show.presets);
+            let mut played = instance.lines.into_iter();
+            for (line, played) in effect.lines.iter().zip(played.by_ref()) {
                 for (key, _) in played.params {
-                    let mark = EffectMark { name: effect.name.clone(), low: line.low, high: line.high, relative: line.relative };
+                    let mark =
+                        EffectMark { name: effect.name.clone(), low: line.low, high: line.high, relative: line.relative, steps: None };
+                    animated.insert(key, mark);
+                }
+            }
+            // Ligne des pas : la plage parcourue par chaque paramètre d'un pas à l'autre.
+            for line in played {
+                for ((key, _), values) in line.params.into_iter().zip(line.steps) {
+                    let percents: Vec<f32> = values.iter().flatten().map(|v| *v as f32 / u16::MAX as f32 * 100.0).collect();
+                    let low = percents.iter().copied().fold(f32::MAX, f32::min);
+                    let high = percents.iter().copied().fold(f32::MIN, f32::max);
+                    let mark = EffectMark { name: effect.name.clone(), low, high, relative: false, steps: Some(values.len()) };
                     animated.insert(key, mark);
                 }
             }
@@ -1112,11 +1124,16 @@ struct EffectMark {
     low: f32,
     high: f32,
     relative: bool,
+    /// Effet à pas : leur nombre.
+    steps: Option<usize>,
 }
 
 impl EffectMark {
     /// « Cercle · ±10 % », « Cercle · -5 à +10 % », « Vague · 0–100 % ».
     fn summary(&self) -> String {
+        if let Some(steps) = self.steps {
+            return format!("{} · {steps} pas", self.name);
+        }
         let range = match self.relative {
             true if self.low == -self.high => format!("±{} %", self.high.abs()),
             true => format!("{:+} à {:+} %", self.low, self.high),

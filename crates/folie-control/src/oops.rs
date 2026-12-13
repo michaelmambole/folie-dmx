@@ -118,7 +118,7 @@ impl Console {
             self.engine.send(EngineCommand::SetAttribute { key: *key, value: *value });
         }
         let instances =
-            live.effects.iter().enumerate().map(|(i, e)| instance(e, PROGRAMMER_IDS + i as u64, &self.show.patch)).collect();
+            live.effects.iter().enumerate().map(|(i, e)| instance(e, PROGRAMMER_IDS + i as u64, &self.show.patch, &self.show.presets)).collect();
         self.engine.send(EngineCommand::SetProgrammerEffects(instances));
     }
 }

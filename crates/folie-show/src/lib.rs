@@ -28,7 +28,7 @@ pub use cues::{
     MAX_PAGE, ParamTiming, Priority, RestartMode, SLOTS_PER_PAGE, Sequence, executor_id, executor_label, executor_place,
     format_timecode, parse_timecode, trim_seconds,
 };
-pub use effects::{Effect, EffectLine, EffectRate, Waveform};
+pub use effects::{Effect, EffectLine, EffectRate, Step, Waveform};
 
 use effects::EffectEntry;
 

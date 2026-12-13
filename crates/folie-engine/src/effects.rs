@@ -85,6 +85,32 @@ pub struct EffectLine {
     /// Part du cycle où un carré est allumé, de 0 à 1.
     pub duty: f32,
     pub params: Vec<(ParamKey, f32)>,
+    /// Ligne à pas : pour chaque paramètre (dans l'ordre de `params`), sa valeur à chaque
+    /// pas ; `None` laisse la valeur sous l'effet. Vide : la ligne suit sa forme d'onde.
+    pub steps: Vec<Vec<Option<u16>>>,
+    /// Part de chaque pas passée à glisser depuis le précédent, de 0 à 1.
+    pub transition: f32,
+}
+
+/// Valeur d'une suite de pas à une phase (en cycles) : chaque pas dure 1/n du cycle et
+/// commence par glisser depuis le précédent pendant `transition` de sa durée.
+pub fn step_value(steps: &[Option<u16>], phase: f64, transition: f64, under: f64) -> f64 {
+    let count = steps.len();
+    if count == 0 {
+        return under;
+    }
+    let x = phase.rem_euclid(1.0) * count as f64;
+    let index = (x.floor() as usize).min(count - 1);
+    let within = x - index as f64;
+    let at = |i: usize| steps[i].map_or(under, f64::from);
+    let current = at(index);
+    if transition <= 0.0 || within >= transition {
+        return current;
+    }
+    let previous = at((index + count - 1) % count);
+    let t = within / transition;
+    // Départ et arrivée en douceur.
+    previous + (current - previous) * t * t * (3.0 - 2.0 * t)
 }
 
 /// Effet prêt à jouer. `id` est stable tant que l'effet est le même : la
@@ -107,14 +133,16 @@ impl EffectInstance {
         let mut values = HashMap::new();
         for line in &self.lines {
             let (low, high) = (line.low as f64, line.high as f64);
-            for (key, offset) in &line.params {
-                let seed = ((key.fixture.0 as u64) << 20) ^ key.parameter as u64;
-                let level = line.waveform.level_with(phase + *offset as f64, line.duty as f64, seed);
+            for (index, (key, offset)) in line.params.iter().enumerate() {
                 let under = base(key) as f64;
-                let mut value = low + (high - low) * level;
-                if line.relative {
-                    value += under;
-                }
+                let value = if let Some(steps) = line.steps.get(index) {
+                    step_value(steps, phase + *offset as f64, line.transition as f64, under)
+                } else {
+                    let seed = ((key.fixture.0 as u64) << 20) ^ key.parameter as u64;
+                    let level = line.waveform.level_with(phase + *offset as f64, line.duty as f64, seed);
+                    let value = low + (high - low) * level;
+                    if line.relative { value + under } else { value }
+                };
                 let value = under + (value - under) * size.clamp(0.0, 1.0);
                 values.insert(*key, value.round().clamp(0.0, u16::MAX as f64) as u16);
             }
@@ -242,6 +270,20 @@ mod tests {
     }
 
     #[test]
+    fn steps_hold_then_glide() {
+        let steps = [Some(0), Some(1000), None];
+        // Trois pas d'un tiers de cycle ; sans transition, chacun tient sa valeur.
+        assert_eq!(step_value(&steps, 0.1, 0.0, 500.0), 0.0);
+        assert_eq!(step_value(&steps, 0.4, 0.0, 500.0), 1000.0);
+        assert_eq!(step_value(&steps, 0.8, 0.0, 500.0), 500.0, "pas vide : la valeur sous l'effet");
+        // Transition de moitié : le pas 2 glisse depuis le pas 1 pendant la moitié de sa durée.
+        let middle = step_value(&steps, 1.0 / 3.0 + 1.0 / 12.0, 0.5, 500.0);
+        assert!((middle - 500.0).abs() < 1e-6, "mi-chemin : {middle}");
+        assert_eq!(step_value(&steps, 0.6, 0.5, 500.0), 1000.0, "puis il tient");
+        assert_eq!(step_value(&steps, 1.05, 0.0, 500.0), 0.0, "le cycle boucle");
+    }
+
+    #[test]
     fn rate_follows_tempo() {
         assert_eq!(Rate::Hz(2.0).hz(90.0), 2.0);
         assert_eq!(Rate::Beats(1.0).hz(120.0), 2.0, "un cycle par temps à 120 BPM");
@@ -261,6 +303,8 @@ mod tests {
                 relative: false,
                 duty: 0.5,
                 params: vec![(key(1), 0.0), (key(2), 0.5)],
+                steps: Vec::new(),
+                transition: 0.0,
             }],
             fade_in: 0.0,
             fade_out: 0.0,
@@ -302,6 +346,8 @@ mod tests {
                 relative: false,
                 duty: 0.5,
                 params: vec![(key, 0.0)],
+                steps: Vec::new(),
+                transition: 0.0,
             }],
             fade_in: 2.0,
             fade_out: 4.0,

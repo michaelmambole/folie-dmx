@@ -86,7 +86,7 @@ Les presets s'écrivent famille.numéro. Familles :
 | Contrôle | 7 |
 
 Effets modèles : 1 Sinus dimmer, 2 Chenillard, 3 Vague, 4 Cercle, 5 Arc-en-ciel,
-6 Pulse, 7 Scintillement. Ceux du pool « Mes effets » se lancent depuis la fenêtre Effets.
+6 Pulse, 7 Scintillement, 8 Pas couleurs (un effet à pas : rouge, vert, bleu). Ceux du pool « Mes effets » se lancent depuis la fenêtre Effets.
 
 ## Programmer
 

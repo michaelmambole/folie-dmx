@@ -76,7 +76,7 @@ impl Console {
             .map(|active| {
                 active
                     .into_iter()
-                    .flat_map(|(_, _, e)| crate::effects::instance(e, 0, patch).lines)
+                    .flat_map(|(_, _, e)| crate::effects::instance(e, 0, patch, &self.show.presets).lines)
                     .flat_map(|line| line.params.into_iter().map(|(key, _)| key))
                     .filter_map(|key| {
                         let fixture = patch.get(key.fixture)?;

@@ -1,7 +1,9 @@
 //! Effets : un ou plusieurs attributs qui oscillent entre deux valeurs, avec
 //! un décalage de phase réparti sur les fixtures (éventail, ailes, blocs).
+//! Un effet peut aussi enchaîner des pas (presets ou valeurs), comme les phasers de
+//! grandMA3 : un chenillard de couleurs entre presets en un seul effet.
 
-use folie_fixture::{Attribute, Target};
+use folie_fixture::{Attribute, FeatureGroup, Target};
 
 use crate::spreading::{MAX_WINGS, Shape, Spreading};
 use serde::{Deserialize, Serialize};
@@ -70,6 +72,18 @@ pub struct EffectLine {
     pub duty: f32,
 }
 
+/// Un pas d'effet : l'état que les cibles atteignent à ce moment du cycle.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// Un preset du show, en référence vivante : le modifier modifie l'effet.
+    Preset(FeatureGroup, u32),
+    /// Des valeurs par attribut, en pourcentage, les mêmes pour toutes les cibles.
+    Values(Vec<(Attribute, f32)>),
+}
+
+/// Transition par défaut entre deux pas, en pourcentage du pas.
+pub const DEFAULT_TRANSITION: f32 = 100.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Effect {
     pub name: String,
@@ -90,6 +104,11 @@ pub struct Effect {
     pub fade_in: f32,
     /// Secondes pour qu'il s'efface à son arrêt (0 : il coupe net).
     pub fade_out: f32,
+    /// Pas joués l'un après l'autre sur un cycle, en plus des lignes d'onde.
+    pub steps: Vec<Step>,
+    /// Part de chaque pas passée à glisser depuis le précédent, en pourcentage :
+    /// 0 saute d'un pas à l'autre, 100 glisse sans jamais s'arrêter.
+    pub transition: f32,
 }
 
 impl Effect {
@@ -133,8 +152,11 @@ pub fn templates() -> Vec<Effect> {
         targets: Vec::new(),
         fade_in: 0.0,
         fade_out: 0.0,
+        steps: Vec::new(),
+        transition: DEFAULT_TRANSITION,
     };
     let color = |c: &str| Attribute::ColorMix(c.into());
+    let rgb = |r: f32, g: f32, b: f32| Step::Values(vec![(color("Red"), r), (color("Green"), g), (color("Blue"), b)]);
     vec![
         effect("Sinus dimmer", EffectRate::Beats(4.0), 0.0, vec![line(Attribute::Dimmer, Waveform::Sine, 0.0, 100.0, 0.0)]),
         effect("Chenillard", EffectRate::Beats(1.0), 360.0, vec![line(Attribute::Dimmer, Waveform::Square, 0.0, 100.0, 0.0)]),
@@ -161,6 +183,11 @@ pub fn templates() -> Vec<Effect> {
         ),
         effect("Pulse", EffectRate::Beats(1.0), 0.0, vec![line(Attribute::Dimmer, Waveform::RampDown, 0.0, 100.0, 0.0)]),
         effect("Scintillement", EffectRate::Hz(8.0), 0.0, vec![line(Attribute::Dimmer, Waveform::Random, 40.0, 100.0, 0.0)]),
+        Effect {
+            steps: vec![rgb(100.0, 0.0, 0.0), rgb(0.0, 100.0, 0.0), rgb(0.0, 0.0, 100.0)],
+            transition: 30.0,
+            ..effect("Pas couleurs", EffectRate::Beats(4.0), 0.0, Vec::new())
+        },
     ]
 }
 
@@ -183,6 +210,49 @@ pub(crate) struct EffectEntry {
     fade_in: f32,
     #[serde(default, skip_serializing_if = "is_zero")]
     fade_out: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<StepEntry>,
+    #[serde(default = "default_transition", skip_serializing_if = "is_default_transition")]
+    transition: f32,
+}
+
+/// {"preset": "color.3"} ou {"values": {"color_mix:Red": 100.0}}.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum StepEntry {
+    Preset(String),
+    Values(Vec<(String, f32)>),
+}
+
+impl StepEntry {
+    fn from_step(step: &Step) -> Self {
+        match step {
+            Step::Preset(family, number) => Self::Preset(format!("{}.{number}", family.key())),
+            Step::Values(values) => Self::Values(values.iter().map(|(a, v)| (a.key(), *v)).collect()),
+        }
+    }
+
+    fn into_step(self) -> Option<Step> {
+        match self {
+            Self::Preset(text) => {
+                let (family, number) = text.split_once('.')?;
+                Some(Step::Preset(FeatureGroup::from_key(family)?, number.parse().ok()?))
+            }
+            Self::Values(values) => {
+                let values: Vec<(Attribute, f32)> =
+                    values.into_iter().filter_map(|(a, v)| Some((Attribute::from_key(&a)?, v.clamp(0.0, 100.0)))).collect();
+                (!values.is_empty()).then_some(Step::Values(values))
+            }
+        }
+    }
+}
+
+fn default_transition() -> f32 {
+    DEFAULT_TRANSITION
+}
+
+fn is_default_transition(transition: &f32) -> bool {
+    *transition == DEFAULT_TRANSITION
 }
 
 fn linear_fan() -> u32 {
@@ -253,6 +323,8 @@ impl EffectEntry {
             targets: effect.targets.iter().map(Target::to_string).collect(),
             fade_in: effect.fade_in,
             fade_out: effect.fade_out,
+            steps: effect.steps.iter().map(StepEntry::from_step).collect(),
+            transition: effect.transition,
         }
     }
 
@@ -284,7 +356,9 @@ impl EffectEntry {
             })
             .collect();
         let targets: Vec<Target> = self.targets.iter().filter_map(|t| t.parse().ok()).filter(|t| keep(*t)).collect();
-        (!lines.is_empty() && (!needs_targets || !targets.is_empty())).then(|| Effect {
+        let steps: Vec<Step> = self.steps.into_iter().filter_map(StepEntry::into_step).collect();
+        let playable = !lines.is_empty() || steps.len() >= 2;
+        (playable && (!needs_targets || !targets.is_empty())).then(|| Effect {
             name: self.name,
             rate: match self.rate {
                 RateEntry::Hz(hz) => EffectRate::Hz(hz),
@@ -298,6 +372,8 @@ impl EffectEntry {
             targets,
             fade_in: self.fade_in.clamp(0.0, 3600.0),
             fade_out: self.fade_out.clamp(0.0, 3600.0),
+            steps,
+            transition: self.transition.clamp(0.0, 100.0),
         })
     }
 }
@@ -337,7 +413,8 @@ mod tests {
 
     #[test]
     fn file_round_trip() {
-        let effect = Effect { fan: Shape::ToCenter, ..with_targets(3, 180.0, 1, 1) };
+        let steps = vec![Step::Preset(FeatureGroup::Color, 3), Step::Values(vec![(Attribute::Dimmer, 40.0)])];
+        let effect = Effect { fan: Shape::ToCenter, steps, transition: 25.0, ..with_targets(3, 180.0, 1, 1) };
         let json = serde_json::to_string(&EffectEntry::from_effect(&effect)).unwrap();
         let entry: EffectEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(entry.into_effect(|_| true), Some(effect.clone()));

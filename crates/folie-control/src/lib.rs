@@ -1783,7 +1783,7 @@ mod tests {
         assert_eq!(settled(&c).running_effects, 1);
 
         // Chaque MH 6 reçoit son dimmer avec un quart de période de décalage.
-        let wave = crate::effects::instance(&c.programmer_effects()[0], 1, &c.show.patch);
+        let wave = crate::effects::instance(&c.programmer_effects()[0], 1, &c.show.patch, &c.show.presets);
         let phases: Vec<f32> = wave.lines[0].params.iter().map(|(_, p)| *p).collect();
         assert_eq!(phases, [0.0, 0.25, 0.5, 0.75]);
 
@@ -2089,6 +2089,31 @@ mod tests {
         assert_eq!(run(&mut c, "ProgTime").message, "Prog Time éteint : le programmer change tout de suite");
         run(&mut c, "Fixture 1 At 50");
         assert_eq!(dmx(&c, 2), 128, "hors Prog Time, tout de suite");
+    }
+
+    /// Pas d'un effet : un preset (référence vivante) et des valeurs, pour chaque fixture.
+    #[test]
+    fn effect_steps_resolve_presets_per_fixture() {
+        let mut c = console();
+        run(&mut c, "Fixture 1 Thru 2 At 30");
+        run(&mut c, "Store Preset 1.1");
+        run(&mut c, "Effect 1");
+        let effect = &mut c.programmer_effects_mut()[0];
+        effect.lines.clear();
+        effect.steps = vec![folie_show::Step::Preset(FeatureGroup::Dimmer, 1), folie_show::Step::Values(vec![(Attribute::Dimmer, 100.0)])];
+        c.effects_changed();
+        let played = crate::effects::instance(&c.programmer_effects()[0], 1, &c.show.patch, &c.show.presets);
+        let line = played.lines.last().expect("ligne des pas");
+        let dimmers: Vec<_> = line.params.iter().zip(&line.steps).filter(|((k, _), _)| k.parameter == 1).collect();
+        assert_eq!(dimmers.len(), 2, "le dimmer de chaque fixture");
+        let thirty = (0.3 * u16::MAX as f32).round() as u16;
+        assert!(dimmers.iter().all(|(_, steps)| steps[0].is_some_and(|v| v.abs_diff(thirty) <= 1) && steps[1] == Some(u16::MAX)));
+        // Le preset change : l'effet suit.
+        run(&mut c, "Fixture 1 Thru 2 At 60");
+        run(&mut c, "Store Preset 1.1");
+        let played = crate::effects::instance(&c.programmer_effects()[0], 1, &c.show.patch, &c.show.presets);
+        let first = played.lines.last().unwrap().steps[0][0].unwrap_or(0);
+        assert!(first > thirty + 1000, "le pas suit le preset modifié ({first})");
     }
 
     /// Fan et Wings changent la répartition des éventails de valeurs et de temps.

@@ -3,8 +3,10 @@
 use std::time::{Duration, Instant};
 
 use folie_engine::{Command as EngineCommand, EffectInstance, EffectLine as EngineLine, Rate, Waveform as EngineWave};
-use folie_fixture::{ParamKey, Patch};
-use folie_show::{DEFAULT_TEMPO, Effect, EffectRate, SPEED_MASTERS, Waveform, effects::templates};
+use std::collections::BTreeMap;
+
+use folie_fixture::{FeatureGroup, ParamKey, Patch};
+use folie_show::{DEFAULT_TEMPO, Effect, EffectRate, Preset, SPEED_MASTERS, Step, Waveform, effects::templates};
 
 use crate::{CommandError, Console, Outcome, invalid};
 
@@ -30,10 +32,14 @@ fn percent(p: f32) -> u16 {
     (p.clamp(0.0, 100.0) / 100.0 * u16::MAX as f32).round() as u16
 }
 
+/// Presets du show, pour les pas qui en citent.
+pub type Presets = BTreeMap<(FeatureGroup, u32), Preset>;
+
 /// Traduit un effet en paramètres concrets : pour chaque cible, les paramètres
-/// de l'attribut visé, avec la phase de la cible et celle de la ligne.
-pub fn instance(effect: &Effect, id: u64, patch: &Patch) -> EffectInstance {
-    let lines = effect
+/// de l'attribut visé, avec la phase de la cible et celle de la ligne. Les pas
+/// deviennent une ligne de plus, avec la valeur de chaque paramètre à chaque pas.
+pub fn instance(effect: &Effect, id: u64, patch: &Patch, presets: &Presets) -> EffectInstance {
+    let mut lines: Vec<EngineLine> = effect
         .lines
         .iter()
         .map(|line| {
@@ -54,14 +60,63 @@ pub fn instance(effect: &Effect, id: u64, patch: &Patch) -> EffectInstance {
             let level = |p: f32| {
                 if line.relative { (p.clamp(-100.0, 100.0) / 100.0 * u16::MAX as f32).round() as i32 } else { percent(p) as i32 }
             };
-            EngineLine { waveform: waveform(line.waveform), low: level(line.low), high: level(line.high), relative: line.relative, duty: line.duty.clamp(1.0, 99.0) / 100.0, params }
+            EngineLine {
+                waveform: waveform(line.waveform),
+                low: level(line.low),
+                high: level(line.high),
+                relative: line.relative,
+                duty: line.duty.clamp(1.0, 99.0) / 100.0,
+                params,
+                steps: Vec::new(),
+                transition: 0.0,
+            }
         })
         .collect();
+    if let Some(line) = step_line(effect, patch, presets) {
+        lines.push(line);
+    }
     let rate = match effect.rate {
         EffectRate::Hz(hz) => Rate::Hz(hz),
         EffectRate::Beats(beats) => Rate::Beats(beats),
     };
     EffectInstance { id, rate, lines, fade_in: effect.fade_in, fade_out: effect.fade_out }
+}
+
+/// Valeur d'un pas pour un paramètre d'une fixture ; `None` si le pas ne le touche pas.
+fn step_value(step: &Step, patch: &Patch, presets: &Presets, key: ParamKey, parameter: &folie_fixture::Parameter) -> Option<u16> {
+    match step {
+        Step::Preset(family, number) => presets.get(&(*family, *number))?.value_for(patch, key.fixture, &parameter.name),
+        Step::Values(values) => values.iter().find(|(a, _)| *a == parameter.attribute).map(|(_, v)| percent(*v)),
+    }
+}
+
+/// Ligne des pas : chaque paramètre touché par au moins un pas, avec sa valeur à chaque pas.
+fn step_line(effect: &Effect, patch: &Patch, presets: &Presets) -> Option<EngineLine> {
+    if effect.steps.len() < 2 {
+        return None;
+    }
+    let (mut params, mut steps) = (Vec::new(), Vec::new());
+    for (index, target) in effect.targets.iter().enumerate() {
+        let phase = effect.phase_of(index);
+        for (parameter_index, parameter) in patch.parameters_of(*target) {
+            let key = ParamKey { fixture: target.fixture, parameter: parameter_index };
+            let values: Vec<Option<u16>> = effect.steps.iter().map(|s| step_value(s, patch, presets, key, parameter)).collect();
+            if values.iter().any(Option::is_some) {
+                params.push((key, phase));
+                steps.push(values);
+            }
+        }
+    }
+    Some(EngineLine {
+        waveform: EngineWave::Sine,
+        low: 0,
+        high: 0,
+        relative: false,
+        duty: 0.5,
+        params,
+        steps,
+        transition: effect.transition.clamp(0.0, 100.0) / 100.0,
+    })
 }
 
 /// Mesure du tempo par taps successifs.
@@ -104,7 +159,7 @@ impl Console {
             .effects
             .iter()
             .enumerate()
-            .map(|(i, e)| instance(e, PROGRAMMER_IDS + i as u64, &self.show.patch))
+            .map(|(i, e)| instance(e, PROGRAMMER_IDS + i as u64, &self.show.patch, &self.show.presets))
             .collect();
         self.send_programmer(EngineCommand::SetProgrammerEffects(instances));
     }
@@ -172,6 +227,31 @@ impl Console {
             Some(effect) => Ok(Outcome::changed(format!("Effet « {} » retiré de Mes effets", effect.name))),
             None => invalid(format!("Mes effets : la case {number} est vide")),
         }
+    }
+
+    /// Ajoute à l'effet n° `index` un pas fait des valeurs du programmer sur ses cibles :
+    /// une valeur par attribut, prise sur la première cible qui en a.
+    pub fn add_effect_step_from_programmer(&mut self, index: usize) -> Result<Outcome, CommandError> {
+        let Some(effect) = self.effects.get(index) else { return invalid("cet effet n'est plus dans le programmer") };
+        let mut values: Vec<(folie_fixture::Attribute, f32)> = Vec::new();
+        for target in &effect.targets {
+            for (parameter_index, parameter) in self.show.patch.parameters_of(*target) {
+                let key = ParamKey { fixture: target.fixture, parameter: parameter_index };
+                let Some(value) = self.programmer.get(&key) else { continue };
+                if !values.iter().any(|(a, _)| *a == parameter.attribute) {
+                    values.push((parameter.attribute.clone(), *value as f32 / u16::MAX as f32 * 100.0));
+                }
+            }
+        }
+        if values.is_empty() {
+            return invalid("le programmer ne tient aucune valeur pour les cibles de cet effet");
+        }
+        let effect = &mut self.effects[index];
+        effect.steps.push(Step::Values(values));
+        let count = effect.steps.len();
+        let name = effect.name.clone();
+        self.effects_changed();
+        Ok(Outcome::info(format!("Pas {count} de « {name} » : les valeurs du programmer")))
     }
 
     pub fn remove_effect(&mut self, index: usize) {

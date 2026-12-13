@@ -110,7 +110,7 @@ pub fn tracked_states(
         // Même identifiant d'une cue à l'autre : un effet suivi continue sans repartir de zéro.
         let instances = effects[position]
             .iter()
-            .map(|(origin, i, e)| crate::effects::instance(e, cue_effect_id(executor, *origin, *i), patch))
+            .map(|(origin, i, e)| crate::effects::instance(e, cue_effect_id(executor, *origin, *i), patch, presets))
             .collect();
         let trigger = match cue.trigger {
             CueTrigger::Go => folie_engine::CueTrigger::Go,

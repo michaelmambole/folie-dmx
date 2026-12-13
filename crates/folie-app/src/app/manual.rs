@@ -517,6 +517,13 @@ fn manual_captures() {
     c.only(WindowKind::Effects, egui::vec2(640.0, 700.0));
     c.save_window("effets", WindowKind::Effects);
     c.command("ClearAll");
+    // Effet à pas : le modèle « Pas couleurs » sur les lyres.
+    c.command("Group 3 At 80");
+    c.command("Effect 8");
+    c.park_mouse();
+    c.harness.run_steps(2);
+    c.save_window("effets-pas", WindowKind::Effects);
+    c.command("ClearAll");
 
     // --- Cues et executors ------------------------------------------------------
     c.command("Executor 1");

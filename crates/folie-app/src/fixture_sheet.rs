@@ -84,7 +84,7 @@ pub fn animated(console: &Console, snapshot: &Snapshot) -> BTreeMap<ParamKey, St
     }
     let mut keys = BTreeMap::new();
     for effect in effects {
-        for line in folie_control::effects::instance(effect, 0, patch).lines {
+        for line in folie_control::effects::instance(effect, 0, patch, &console.show.presets).lines {
             for (key, _) in line.params {
                 keys.entry(key).or_insert_with(|| effect.name.clone());
             }
