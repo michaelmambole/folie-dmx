@@ -1630,7 +1630,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "folie-app"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "dirs",
  "display-info",
@@ -1665,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "folie-audio"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "cpal",
  "crossbeam-channel",
@@ -1678,7 +1678,7 @@ dependencies = [
 
 [[package]]
 name = "folie-cli"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "folie-control"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "folie-dmx",
  "folie-engine",
@@ -1703,7 +1703,7 @@ dependencies = [
 
 [[package]]
 name = "folie-dmx"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "log",
  "rusb",
@@ -1714,7 +1714,7 @@ dependencies = [
 
 [[package]]
 name = "folie-engine"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "crossbeam-channel",
  "folie-dmx",
@@ -1724,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "folie-fixture"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "base64 0.22.1",
  "folie-dmx",
@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "folie-remote"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "axum",
  "crossbeam-channel",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "folie-show"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "folie-fixture",
  "serde",
@@ -1772,7 +1772,7 @@ dependencies = [
 
 [[package]]
 name = "folie-video"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "crossbeam-channel",
  "log",
