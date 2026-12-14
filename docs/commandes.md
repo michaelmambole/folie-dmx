@@ -475,6 +475,20 @@ dans les fenêtres Fixtures et Patch.
 La pré-écoute de la fenêtre Sons ne passe pas par ces commandes : `Sound Off` ne coupe pas
 le casque.
 
+## Vidéos
+
+Les clips de la fenêtre Vidéos sont projetés en plein écran sur l'écran choisi (le
+vidéoprojecteur). Un clip qui part fait descendre celui d'avant pendant son fondu d'entrée.
+
+| Commande | Effet |
+|---|---|
+| `Video 2` | projette le clip 2 (avec son son) |
+| `Video 2 Off` | l'éteint net |
+| `Video 2 Off Fade 2` | l'éteint en fondu au noir de 2 s |
+| `Video Off` | éteint tous les clips ; `Video Off Fade 2` en fondu |
+
+`Sound Off` ne coupe pas le son des clips : `Video Off` le fait.
+
 ## OSC
 
 | Commande | Effet |

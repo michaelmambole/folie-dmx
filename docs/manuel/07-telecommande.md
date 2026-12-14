@@ -158,4 +158,4 @@ messages ; 127 répond à tous.
 ### Timecode MTC
 
 Le timecode MIDI reçu fait partir les cues qui ont un temps de timecode, dans les
-séquences qui suivent le *timecode MIDI* : voir le chapitre *Sons et timecode*.
+séquences qui suivent le *timecode MIDI* : voir le chapitre *Sons, vidéos et timecode*.

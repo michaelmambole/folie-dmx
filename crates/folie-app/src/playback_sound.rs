@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use folie_audio::player::{self, Clip, Command, Mixer, PREVIEW, PlaySettings, Player};
+use folie_audio::player::{self, Clip, Command, Mixer, PREVIEW, PlaySettings, Player, VIDEO};
 use folie_control::sounds::SoundRequest;
 use folie_show::media::{Sound, Transition};
 
@@ -117,7 +117,7 @@ impl SoundPlayback {
         }
     }
 
-    fn rate(&self) -> Option<u32> {
+    pub fn rate(&self) -> Option<u32> {
         match &self.output {
             Some(Output::Device(player)) => Some(player.rate()),
             Some(Output::Silent(_)) => Some(SILENT_RATE),
@@ -556,8 +556,26 @@ impl SoundPlayback {
     /// Sons en cours en salle -> position dans le fichier (s).
     pub fn positions(&self) -> HashMap<u32, f64> {
         let mut positions = all_positions(&self.output);
-        positions.retain(|id, _| id & PREVIEW == 0);
+        positions.retain(|id, _| id & (PREVIEW | VIDEO) == 0);
         positions
+    }
+
+    /// Joue le son du clip vidéo `number` (ouvre la sortie si besoin).
+    pub fn play_video_sound(&mut self, number: u32, clip: Clip, settings: PlaySettings) -> bool {
+        if !self.open() {
+            return false;
+        }
+        self.send(Command::Play { id: VIDEO | number, clip, settings });
+        true
+    }
+
+    pub fn stop_video_sound(&mut self, number: u32, fade: f32) {
+        self.send(Command::Stop { id: VIDEO | number, fade });
+    }
+
+    /// Son des clips en cours : clip -> position dans le fichier (s).
+    pub fn video_positions(&self) -> HashMap<u32, f64> {
+        all_positions(&self.output).into_iter().filter(|(id, _)| id & VIDEO != 0 && id & PREVIEW == 0).map(|(id, p)| (id & !VIDEO, p)).collect()
     }
 
     /// Sons en cours en salle -> position dans le fichier (s), et crêtes de sortie.
@@ -570,7 +588,7 @@ impl SoundPlayback {
             Some(Output::Silent(mixer)) => (mixer.positions(), [0.0; 2]),
             None => (HashMap::new(), [0.0; 2]),
         };
-        positions.retain(|id, _| id & PREVIEW == 0);
+        positions.retain(|id, _| id & (PREVIEW | VIDEO) == 0);
         (positions, peaks)
     }
 

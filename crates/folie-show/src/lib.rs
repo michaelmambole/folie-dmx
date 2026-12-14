@@ -85,6 +85,8 @@ pub struct Show {
     pub sound: sound::SoundSetup,
     /// Sons à jouer, par numéro.
     pub sounds: BTreeMap<u32, media::Sound>,
+    /// Clips vidéo, par numéro.
+    pub videos: BTreeMap<u32, media::Video>,
     /// Tempos des masters de vitesse, en BPM : un executor peut en suivre un au lieu du tempo
     /// du show (voir [`ExecutorOptions::speed_master`]).
     pub speed_masters: [f32; SPEED_MASTERS],
@@ -129,6 +131,7 @@ impl Default for Show {
             macro_executors: BTreeMap::new(),
             osc_destinations: BTreeMap::new(),
             sounds: BTreeMap::new(),
+            videos: BTreeMap::new(),
             sound: sound::SoundSetup::default(),
             speed_masters: [DEFAULT_TEMPO; SPEED_MASTERS],
             parked: BTreeMap::new(),
@@ -302,6 +305,9 @@ struct ShowFile {
     /// Numéro -> son ; chemins relatifs au dossier du show quand ils y sont.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sounds: BTreeMap<String, media::Sound>,
+    /// Numéro -> clip vidéo ; chemins relatifs au dossier du show quand ils y sont.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    videos: BTreeMap<String, media::Video>,
     /// BPM des masters de vitesse ; absent : tous au tempo par défaut.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     speed_masters: Vec<f32>,
@@ -713,6 +719,7 @@ pub fn to_json(show: &Show) -> String {
         macro_executors: show.macro_executors.iter().map(|(e, m)| (e.to_string(), *m)).collect(),
         osc_destinations: show.osc_destinations.clone(),
         sounds: show.sounds.iter().map(|(n, s)| (n.to_string(), s.clone())).collect(),
+        videos: show.videos.iter().map(|(n, v)| (n.to_string(), v.clone())).collect(),
         sound: show.sound.clone(),
         speed_masters: if show.speed_masters == [DEFAULT_TEMPO; SPEED_MASTERS] { Vec::new() } else { show.speed_masters.to_vec() },
         parked: show.parked.iter().map(|(id, values)| (id.to_string(), values.clone())).collect(),
@@ -959,6 +966,15 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
             _ => warnings.push(format!("son « {number} » : numéro invalide, ignoré")),
         }
     }
+    let mut videos = BTreeMap::new();
+    for (number, video) in file.videos {
+        match number.parse::<u32>() {
+            Ok(n) if n > 0 => {
+                videos.insert(n, video);
+            }
+            _ => warnings.push(format!("vidéo « {number} » : numéro invalide, ignorée")),
+        }
+    }
     let sound = file.sound;
     let mut speed_masters = [DEFAULT_TEMPO; SPEED_MASTERS];
     for (slot, bpm) in speed_masters.iter_mut().zip(file.speed_masters) {
@@ -987,6 +1003,7 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
         macro_executors,
         osc_destinations,
         sounds,
+        videos,
         sound,
         speed_masters,
         parked,
@@ -1055,6 +1072,9 @@ pub fn save(show: &Show, path: &Path) -> Result<(), ShowError> {
     for sound in written.sounds.values_mut() {
         sound.file = media::relative(&sound.file, dir);
     }
+    for video in written.videos.values_mut() {
+        video.file = media::relative(&video.file, dir);
+    }
     let mut file = std::fs::File::create(&tmp).map_err(io)?;
     file.write_all(to_json(&written).as_bytes()).map_err(io)?;
     file.sync_all().map_err(io)?;
@@ -1071,6 +1091,12 @@ pub fn load(path: &Path, library: &Library) -> Result<Loaded, ShowError> {
         sound.file = media::absolute(&sound.file, dir);
         if !sound.file.is_file() {
             loaded.warnings.push(format!("son {number} « {} » : fichier introuvable ({})", sound.name, sound.file.display()));
+        }
+    }
+    for (number, video) in loaded.show.videos.iter_mut() {
+        video.file = media::absolute(&video.file, dir);
+        if !video.file.is_file() {
+            loaded.warnings.push(format!("vidéo {number} « {} » : fichier introuvable ({})", video.name, video.file.display()));
         }
     }
     Ok(loaded)
@@ -1098,7 +1124,10 @@ mod tests {
         show.sounds.insert(1, media::Sound { gain_db: -3.0, ..media::Sound::from_file(&elsewhere.join("pluie.wav")) });
         show.sounds.insert(2, media::Sound::from_file(&other.join("pluie.wav")));
         show.sounds.insert(3, media::Sound::from_file(&root.join("absent.wav")));
+        std::fs::write(elsewhere.join("ciel.mp4"), b"pas vraiment une video").unwrap();
+        show.videos.insert(4, media::Video { looped: true, ..media::Video::from_file(&elsewhere.join("ciel.mp4")) });
         let path = tour.join("concert.folie");
+        assert!(media::gather_videos(&mut show.videos, &path).is_empty());
         let problems = media::gather(&mut show.sounds, &path);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("son 3"));
@@ -1114,6 +1143,8 @@ mod tests {
         std::fs::rename(&tour, &moved).unwrap();
         let loaded = load(&moved.join("concert.folie"), &library()).unwrap();
         assert_eq!(loaded.show.sounds[&1].file, moved.join("concert-sons/pluie.wav"));
+        assert_eq!(loaded.show.videos[&4].file, moved.join("concert-videos/ciel.mp4"));
+        assert!(loaded.show.videos[&4].looped);
         assert_eq!(loaded.show.sounds[&1].gain_db, -3.0);
         assert!(loaded.warnings.iter().any(|w| w.contains("son 3")), "{:?}", loaded.warnings);
         let _ = std::fs::remove_dir_all(&root);
@@ -1281,6 +1312,7 @@ mod tests {
                     markers: vec![media::Marker { time: 12.5, name: "Tonnerre".into(), command: "Go Executor 2; Sound 3".into() }],
                 },
             )]),
+            videos: BTreeMap::from([(2, media::Video { name: "Ciel".into(), fade_in: 2.0, end: Some(8.5), ..media::Video::from_file(Path::new("/clips/ciel.mov")) })]),
             sound: sound::SoundSetup {
                 tempo: true,
                 reactions: vec![
@@ -1313,10 +1345,14 @@ mod tests {
 
         save(&show, &path).unwrap();
         let loaded = load(&path, &library).unwrap();
-        // Seul avertissement : le son de l'exemple n'existe pas sur le disque.
-        let missing = show.sounds[&2].file.display();
-        assert_eq!(loaded.warnings, [format!("son 2 « Pluie » : fichier introuvable ({missing})")]);
+        // Seuls avertissements : le son et le clip de l'exemple n'existent pas sur le disque.
+        let (missing, clip) = (show.sounds[&2].file.display(), show.videos[&2].file.display());
+        assert_eq!(
+            loaded.warnings,
+            [format!("son 2 « Pluie » : fichier introuvable ({missing})"), format!("vidéo 2 « Ciel » : fichier introuvable ({clip})")]
+        );
         assert_eq!(loaded.show.sounds, show.sounds, "réglages des sons relus");
+        assert_eq!(loaded.show.videos, show.videos, "réglages des clips relus");
         assert_eq!(summary(&loaded.show), summary(&show));
         for f in show.patch.fixtures() {
             assert_eq!(loaded.show.patch.orientation(f.id), show.patch.orientation(f.id), "montage des asservis");

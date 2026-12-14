@@ -16,6 +16,7 @@
 //! Blind   Blind Off
 //! At Cue 5   At Cue 5 Tracking   At Executor 3 Cue 5   Update   Update Cue 5
 //! Sound 3   Sound 3 Off   Sound 3 Off Fade 2   Sound Off
+//! Video 2   Video 2 Off Fade 2   Video Off
 //! Cue 3 Follow   Cue 3 Wait 2   Cue 3 Go
 //! GrandMaster At 80   GrandMaster At + 10
 //! Store Cue 5 CueOnly   Update CueOnly   Update Cue 5 CueOnly
@@ -78,6 +79,7 @@ pub enum Keyword {
     Osc,
     Blind,
     Sound,
+    Video,
     Update,
     Tracking,
     Follow,
@@ -137,7 +139,7 @@ pub(crate) const ALIASES: [(&str, Keyword); 21] = [
     ("cu", Keyword::Cue),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 60] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 61] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -171,6 +173,7 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 60] = [
     ("osc", Keyword::Osc),
     ("blind", Keyword::Blind),
     ("sound", Keyword::Sound),
+    ("video", Keyword::Video),
     ("update", Keyword::Update),
     ("tracking", Keyword::Tracking),
     ("follow", Keyword::Follow),
@@ -236,6 +239,7 @@ impl Keyword {
             Self::Osc => "Osc",
             Self::Blind => "Blind",
             Self::Sound => "Sound",
+            Self::Video => "Video",
             Self::Update => "Update",
             Self::Tracking => "Tracking",
             Self::Follow => "Follow",
@@ -559,6 +563,8 @@ pub enum Command {
     Osc { destination: String, address: String, args: Vec<OscArg> },
     /// `Sound 3` : lance le son 3 ; `Sound 3 Off Fade 2` l'arrête ; `Sound Off` : tous.
     Sound { number: Option<u32>, stop: Option<f32> },
+    /// `Video 2` : projette le clip 2 ; `Video 2 Off Fade 2` l'éteint ; `Video Off` : tous.
+    Video { number: Option<u32>, stop: Option<f32> },
     /// `At Cue 5` : les valeurs de la cue entrent dans le programmer (celles de la sélection,
     /// s'il y en a une). `Tracking` : l'état suivi complet plutôt que ses valeurs propres.
     LoadCue { selection: Option<Selection>, executor: Option<ExecutorRef>, cue: CueNumber, tracking: bool },
@@ -1299,10 +1305,12 @@ impl Parser {
                 self.position += 1;
                 Command::Macro(self.integer("numéro de macro")?)
             }
-            Some(Token::Keyword(Keyword::Sound)) => {
+            Some(Token::Keyword(keyword @ (Keyword::Sound | Keyword::Video))) => {
+                let keyword = *keyword;
+                let video = keyword == Keyword::Video;
                 self.position += 1;
                 let number = match self.peek() {
-                    Some(Token::Number(_)) => Some(self.integer("numéro de son")?),
+                    Some(Token::Number(_)) => Some(self.integer(if video { "numéro de clip" } else { "numéro de son" })?),
                     _ => None,
                 };
                 let stop = if self.eat(Keyword::Off) {
@@ -1311,9 +1319,10 @@ impl Parser {
                     None
                 };
                 if number.is_none() && stop.is_none() {
-                    return Err(SyntaxError("Sound <numéro>, Sound <numéro> Off ou Sound Off attendu".into()));
+                    let word = keyword.name();
+                    return Err(SyntaxError(format!("{word} <numéro>, {word} <numéro> Off ou {word} Off attendu")));
                 }
-                Command::Sound { number, stop }
+                if video { Command::Video { number, stop } } else { Command::Sound { number, stop } }
             }
             Some(Token::Keyword(Keyword::Wait)) => {
                 self.position += 1;
@@ -1887,6 +1896,10 @@ mod tests {
         assert_eq!(parse("Sound 3 Off"), Ok(Command::Sound { number: Some(3), stop: Some(0.0) }));
         assert_eq!(parse("Sound Off Fade 4"), Ok(Command::Sound { number: None, stop: Some(4.0) }));
         assert!(parse("Sound").unwrap_err().0.contains("Sound <numéro>"));
+        assert_eq!(parse("Video 2"), Ok(Command::Video { number: Some(2), stop: None }));
+        assert_eq!(parse("vid 2 off fade 1.5"), Ok(Command::Video { number: Some(2), stop: Some(1.5) }));
+        assert_eq!(parse("Video Off"), Ok(Command::Video { number: None, stop: Some(0.0) }));
+        assert!(parse("Video").unwrap_err().0.contains("Video <numéro>"));
         assert_eq!(parse("ma 12"), Ok(Command::Macro(12)));
         assert_eq!(parse("Wait 2.5"), Ok(Command::Wait(2.5)));
         assert_eq!(

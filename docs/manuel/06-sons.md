@@ -1,8 +1,9 @@
-# Sons et timecode
+# Sons, vidéos et timecode
 
 Folie joue les sons du spectacle et les synchronise avec la lumière : une cue lance un
-son, un son fait partir des cues ou des commandes à des moments précis. Pour de petites
-formes, une seule machine suffit à la régie son et lumière.
+son, un son fait partir des cues ou des commandes à des moments précis. Il projette aussi
+des clips vidéo sur un vidéoprojecteur. Pour de petites formes, une seule machine suffit à
+la régie son, lumière et vidéo.
 
 > La lecture des sons n'a encore été essayée qu'avec un mélangeur muet. Signalez
 > craquements, décalages ou sorties mal routées.
@@ -94,6 +95,56 @@ une autre paire de sorties de la carte de la salle (un seul flux audio, la même
 
 La pré-écoute ne déclenche rien dans le show : ni marqueurs, ni cues qui suivent le son,
 ni groupes d'exclusion. `Sound Off` ne la coupe pas.
+
+## La fenêtre Vidéos
+
+Folie projette des clips en plein écran sur un second écran : un vidéoprojecteur branché
+en HDMI, un écran LED, une télévision.
+
+![La fenêtre Vidéos : un clip projeté, ses fondus, un marqueur, et l'aperçu de la sortie.](captures/videos.png){width=100%}
+
+> La sortie vidéo n'a encore été essayée que hors écran. Signalez saccades, décalages
+> entre l'image et le son, ou une sortie qui s'ouvre sur le mauvais écran.
+
+### La sortie
+
+- **Écran** : l'écran du vidéoprojecteur. Folie y ouvre une fenêtre sans bord, en plein
+  écran, noire quand rien ne joue. Le choix est gardé avec l'ordinateur, pas dans le show.
+  Un écran débranché est signalé ; la sortie revient quand on le rebranche.
+- **Mire** : quadrillage, cercle et barres de couleur, pour la mise au point et le cadrage
+  du projecteur.
+- **Tout arrêter** (`Video Off`) coupe tous les clips.
+- **Échap** sur la sortie la ferme : utile si l'on a choisi par erreur l'écran principal,
+  que la sortie recouvre alors.
+- L'**aperçu**, à droite, montre ce qui sort.
+
+### Les clips
+
+**Importer des clips…** ou glisser des fichiers sur la fenêtre : MP4, MOV, M4V, MKV, WEBM,
+AVI, MPG, MXF. Comme les sons, ils sont copiés à côté du show à l'enregistrement, dans le
+dossier `concert-videos`.
+
+Pour chaque clip :
+
+- **Entrée** et **Sortie** : la partie projetée ;
+- **Fondu d'entrée** depuis le noir. Si un autre clip passe, il descend pendant ce temps :
+  c'est un fondu enchaîné ;
+- **Fondu de sortie** vers le noir, avant la sortie ;
+- **Boucle** : de l'entrée à la sortie, jusqu'à `Video Off` ;
+- **Volume** du son du clip. Il passe par la carte son de la salle (fenêtre Sons), et
+  l'image se cale sur lui. `Sound Off` ne le coupe pas : `Video Off` le fait ;
+- des **marqueurs**, comme pour les sons : une commande part quand la projection passe
+  leur temps (`Go Executor 2`, `Macro 3`, `Video 4`…).
+
+Un clip se lance avec `Video 2`, depuis la ligne de commande, la commande « Au départ »
+d'une cue, une macro, un marqueur de son, la télécommande ou l'OSC. `Video 2 Off Fade 3`
+l'éteint en 3 secondes.
+
+### FFmpeg
+
+Folie décode les vidéos avec **FFmpeg**, un programme libre lancé à côté. Sur un
+ordinateur où il manque, la fenêtre Vidéos le signale en rouge ; il s'installe avec
+Homebrew sur Mac (`brew install ffmpeg`) ou le paquet `ffmpeg` sous Linux.
 
 ## Des cues calées sur un son ou sur un timecode
 

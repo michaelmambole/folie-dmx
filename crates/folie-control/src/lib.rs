@@ -25,6 +25,7 @@ pub mod osc_out;
 pub mod park;
 pub mod pool_update;
 pub mod sounds;
+pub mod videos;
 pub use folie_show::spreading;
 pub mod timecode;
 pub mod tracking;
@@ -281,6 +282,7 @@ pub struct Console {
     times: HashMap<timecode::TimeSource, f64>,
     /// Sons à lancer ou arrêter, que l'interface passe à la carte son.
     sound_requests: Vec<sounds::SoundRequest>,
+    video_requests: Vec<videos::VideoRequest>,
     /// Socket d'envoi OSC, ouverte au premier message.
     osc_socket: Option<std::net::UdpSocket>,
     /// Pile d'Oops.
@@ -321,6 +323,7 @@ impl Console {
             cues_seen: HashMap::new(),
             times: HashMap::new(),
             sound_requests: Vec::new(),
+            video_requests: Vec::new(),
             osc_socket: None,
             history: oops::History::default(),
             highlight: false,
@@ -886,6 +889,7 @@ impl Console {
             Command::Wait(_) => invalid("Wait ne s'utilise que dans une macro"),
             Command::Osc { destination, address, args } => self.send_osc(&destination, &address, &args),
             Command::Sound { number, stop } => self.sound_command(number, stop),
+            Command::Video { number, stop } => self.video_command(number, stop),
             Command::Label { object: Object::Cue(Some(number)), name } => self.label_cue(number, name),
             Command::Delete(Object::Cue(Some(number))) => self.delete_cue(number),
             Command::Label { object, name } => self.label(object, name),

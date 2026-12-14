@@ -99,7 +99,7 @@ impl WindowKind {
             Self::Macros => egui::vec2(560.0, 460.0),
             Self::Sound => egui::vec2(520.0, 560.0),
             Self::Sounds => egui::vec2(960.0, 420.0),
-            Self::Videos => egui::vec2(560.0, 420.0),
+            Self::Videos => egui::vec2(1180.0, 560.0),
             Self::Midi => egui::vec2(640.0, 600.0),
             Self::FixtureEditor => egui::vec2(1040.0, 700.0),
         }

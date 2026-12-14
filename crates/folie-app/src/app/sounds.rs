@@ -70,7 +70,7 @@ impl WaveZoom {
 }
 
 /// Durée lisible : « 2:31.4 ».
-fn duration_text(seconds: f64) -> String {
+pub(super) fn duration_text(seconds: f64) -> String {
     let tenths = (seconds.max(0.0) * 10.0).round() as u64;
     format!("{}:{:02}.{}", tenths / 600, (tenths / 10) % 60, tenths % 10)
 }

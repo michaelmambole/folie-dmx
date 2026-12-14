@@ -602,6 +602,63 @@ fn manual_captures() {
     c.only(WindowKind::Sound, egui::vec2(560.0, 620.0));
     c.save_window("reaction-son", WindowKind::Sound);
 
+    // --- Vidéos : une mire en clip, projetée sur un vidéoprojecteur simulé -----------
+    if let Some(ffmpeg) = folie_video::tools::tool("ffmpeg") {
+        let dir = tempfile::tempdir().expect("dossier temporaire");
+        let path = dir.path().join("Ouverture.mp4");
+        let made = folie_video::tools::command(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "smptehdbars=size=1280x720:rate=25:duration=30"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+        if made {
+            let app = c.app();
+            app.video.set_displays(vec![
+                crate::screens::Display {
+                    name: "Écran intégré".into(),
+                    rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1512.0, 982.0)),
+                    pixels: (3024, 1964),
+                    primary: true,
+                },
+                crate::screens::Display {
+                    name: "Epson EB-W49".into(),
+                    rect: egui::Rect::from_min_size(egui::pos2(1512.0, 0.0), egui::vec2(1280.0, 800.0)),
+                    pixels: (1280, 800),
+                    primary: false,
+                },
+            ]);
+            app.video.display = "Epson EB-W49".into();
+            let number = app.import_videos(std::slice::from_ref(&path)).expect("clip importé");
+            let video = app.console.show.videos.get_mut(&number).expect("clip");
+            video.fade_in = 2.0;
+            video.fade_out = 3.0;
+            video.markers.push(Marker { time: 12.0, name: "Lumière".into(), command: "Go Executor 1".into() });
+            c.only(WindowKind::Videos, egui::vec2(1180.0, 470.0));
+            for _ in 0..200 {
+                c.harness.run_steps(1);
+                if c.harness.query_by_label_contains("1280 × 720").is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = c.app().console.execute(&format!("Video {number}"));
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_millis(2500) {
+                c.harness.run_steps(1);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            c.settle();
+            c.save_window("videos", WindowKind::Videos);
+            let app = c.app();
+            let _ = app.console.execute("Video Off");
+            app.video.display.clear();
+            // Le fichier du clip disparaît avec le dossier temporaire : hors du show.
+            app.console.show.videos.clear();
+            c.settle();
+        }
+    }
+
     // --- MIDI -----------------------------------------------------------------------
     {
         let app = c.app();

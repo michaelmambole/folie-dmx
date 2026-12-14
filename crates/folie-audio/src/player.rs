@@ -150,6 +150,10 @@ impl Default for PlaySettings {
 /// porte `PREVIEW | numéro`, si bien que `StopAll` et la salle ne le touchent pas.
 pub const PREVIEW: u32 = 1 << 31;
 
+/// Bit du son des clips vidéo : `VIDEO | numéro du clip`. `StopAll` (Sound Off) ne le
+/// touche pas : la vidéo arrête son son elle-même.
+pub const VIDEO: u32 = 1 << 30;
+
 pub fn db_to_gain(db: f32) -> f32 {
     if db <= -80.0 { 0.0 } else { 10f32.powf(db / 20.0) }
 }
@@ -160,7 +164,7 @@ pub enum Command {
     Play { id: u32, clip: Clip, settings: PlaySettings },
     /// Arrête un son, en fondu de `fade` secondes (0 : net).
     Stop { id: u32, fade: f32 },
-    /// Arrête tous les sons de la salle (pas la pré-écoute).
+    /// Arrête tous les sons de la salle (pas la pré-écoute ni le son des clips).
     StopAll { fade: f32 },
     /// Arrête la pré-écoute (les sons marqués [`PREVIEW`]).
     StopPreview { fade: f32 },
@@ -332,8 +336,8 @@ impl Mixer {
                 self.stop(|v| v.id == id, fade);
             }
             Command::StopAll { fade } => {
-                self.queued.retain(|q| q.id & PREVIEW != 0);
-                self.stop(|v| v.id & PREVIEW == 0, fade);
+                self.queued.retain(|q| q.id & (PREVIEW | VIDEO) != 0);
+                self.stop(|v| v.id & (PREVIEW | VIDEO) == 0, fade);
             }
             Command::StopPreview { fade } => {
                 self.queued.retain(|q| q.id & PREVIEW == 0);

@@ -151,13 +151,14 @@ impl FolieApp {
         if path.extension().is_none() {
             path.set_extension(folie_show::EXTENSION);
         }
-        // Les sons sont copiés à côté du show, et le show en mémoire pointe sur ces copies.
-        let problems = folie_show::media::gather(&mut self.console.show.sounds, &path);
+        // Sons et clips sont copiés à côté du show, et le show en mémoire pointe sur ces copies.
+        let mut problems = folie_show::media::gather(&mut self.console.show.sounds, &path);
+        problems.extend(folie_show::media::gather_videos(&mut self.console.show.videos, &path));
         let show = self.current_show();
         match folie_show::save(&show, &path) {
             Ok(()) => {
                 if !problems.is_empty() {
-                    self.file.report = Some(("Enregistré, mais des sons manquent".into(), problems));
+                    self.file.report = Some(("Enregistré, mais des sons ou des clips manquent".into(), problems));
                 }
                 // Copie horodatée dans le dossier de données (les 10 dernières sont gardées).
                 if let Err(err) = self.file.storage.write_backup(&show, &path, &jiff::Zoned::now()) {

@@ -906,6 +906,7 @@ impl eframe::App for FolieApp {
         let ctx = ui.ctx().clone();
         self.remote_tick();
         self.sound_playback_tick(&ctx);
+        self.video_playback_tick();
         self.sound_tick();
         self.global_shortcuts(&ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -3422,7 +3423,7 @@ mod tests {
         workspace.windows.retain(|w| w.kind == WindowKind::Patch);
         workspace.windows.push(WindowState {
             kind: WindowKind::Videos,
-            placement: Placement::at_size(egui::pos2(700.0, 40.0), egui::vec2(560.0, 460.0)),
+            placement: Placement::at_size(egui::pos2(200.0, 40.0), egui::vec2(1180.0, 480.0)),
             preset_family: None,
         });
         let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(1400.0, 900.0));
@@ -3463,14 +3464,25 @@ mod tests {
         let path = dir.path().join("mire.mp4");
         let made = folie_video::tools::command(&ffmpeg)
             .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=5"])
+            .args(["-c:v", "libx264"])
             .args(["-pix_fmt", "yuv420p"])
             .arg(&path)
             .status()
             .unwrap()
             .success();
         assert!(made);
-        let info = folie_video::probe(&path).unwrap();
-        harness.state_mut().video.player.play(1, &path, info, Default::default(), Instant::now()).unwrap();
+        harness.state_mut().import_videos(std::slice::from_ref(&path));
+        let mut ready = false;
+        for _ in 0..100 {
+            settle(&mut harness);
+            if harness.query_by_label_contains("640 × 360, 25.00 im/s, h264, 0:05.0, sans son").is_some() {
+                ready = true;
+                break;
+            }
+        }
+        assert!(ready, "infos du clip lues");
+        assert!(harness.state().file.dirty, "le pool fait partie du show");
+        harness.get_by_label("Lancer").click();
         for _ in 0..100 {
             settle(&mut harness);
             if harness.state().video.showing() {
@@ -3479,12 +3491,28 @@ mod tests {
         }
         settle(&mut harness);
         harness.get_by_label("Aperçu de la sortie");
+        harness.get_by_label("Relancer");
         if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
             harness.render().expect("rendu").save(std::path::Path::new(&dir).join("video-sortie.png")).expect("écriture de l'image");
         }
         harness.get_by_label("Tout arrêter").click();
         settle(&mut harness);
         assert!(!harness.state().video.showing());
+        harness.get_by_label("Aperçu : noir, aucun clip en cours");
+
+        // Un marqueur à 0,3 s éteint le clip.
+        let marker = folie_show::media::Marker { time: 0.3, name: "Fin".into(), command: "Video 1 Off".into() };
+        harness.state_mut().console.show.videos.get_mut(&1).unwrap().markers.push(marker);
+        command(&mut harness, "Video 1");
+        let mut seen = false;
+        for _ in 0..200 {
+            settle(&mut harness);
+            seen |= harness.state().video.showing();
+            if seen && !harness.state().video.showing() {
+                break;
+            }
+        }
+        assert!(seen && !harness.state().video.showing(), "lancé puis éteint par son marqueur");
         harness.get_by_label("Aperçu : noir, aucun clip en cours");
     }
 
