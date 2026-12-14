@@ -25,6 +25,9 @@ pub struct ClipInfo {
     pub has_audio: bool,
     /// Nom du codec vidéo (`h264`, `hevc`, `prores`…).
     pub codec: String,
+    /// Une photo (PNG, JPEG, HEIC…) : une seule image, tenue jusqu'à l'arrêt. Durée et
+    /// cadence à 0.
+    pub still: bool,
 }
 
 fn executable(name: &str) -> String {
@@ -93,7 +96,14 @@ pub fn probe(path: &Path) -> Result<ClipInfo, String> {
         let error = String::from_utf8_lossy(&output.stderr);
         return Err(format!("{} : {}", path.display(), error.trim()));
     }
-    parse_probe(&String::from_utf8_lossy(&output.stdout)).map_err(|e| format!("{} : {e}", path.display()))
+    let mut info = parse_probe(&String::from_utf8_lossy(&output.stdout)).map_err(|e| format!("{} : {e}", path.display()))?;
+    if info.still {
+        // FFprobe donne mal la taille d'une photo : celle d'une tuile pour un HEIC d'iPhone,
+        // sans la rotation EXIF. On la décode : sa vraie taille est celle de l'image sortie.
+        let frame = crate::decoder::load_image(path, (u32::MAX, u32::MAX))?;
+        (info.width, info.height) = (frame.width, frame.height);
+    }
+    Ok(info)
 }
 
 /// `30000/1001` -> 29,97.
@@ -111,6 +121,19 @@ pub(crate) fn parse_probe(json: &str) -> Result<ClipInfo, String> {
         .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
         .ok_or("pas d'image dans ce fichier")?;
     let has_audio = streams.iter().any(|s| s["codec_type"] == "audio");
+    // Photo : lue par un format d'image (`png_pipe`, `image2`…), ou une seule image sans
+    // durée (HEIC, AVIF, même en tuiles). Un GIF animé a une durée : c'est un clip.
+    let format = value["format"]["format_name"].as_str().unwrap_or_default();
+    let no_duration = value["format"]["duration"].as_str().and_then(|d| d.parse::<f64>().ok()).is_none_or(|d| d <= 0.0);
+    let single = video["nb_frames"].as_str().and_then(|n| n.parse::<u64>().ok()).is_some_and(|n| n <= 1);
+    let still = format.ends_with("_pipe")
+        || format == "image2"
+        || (no_duration && single);
+    if still {
+        let (width, height) = (video["width"].as_u64().unwrap_or(0) as u32, video["height"].as_u64().unwrap_or(0) as u32);
+        let codec = video["codec_name"].as_str().unwrap_or("?").to_string();
+        return Ok(ClipInfo { width, height, duration: 0.0, fps: 0.0, has_audio: false, codec, still: true });
+    }
     let (mut width, mut height) = (video["width"].as_u64().unwrap_or(0) as u32, video["height"].as_u64().unwrap_or(0) as u32);
     if width == 0 || height == 0 {
         return Err("taille d'image inconnue".into());
@@ -135,7 +158,7 @@ pub(crate) fn parse_probe(json: &str) -> Result<ClipInfo, String> {
         .filter(|d| *d > 0.0)
         .ok_or("durée inconnue")?;
     let codec = video["codec_name"].as_str().unwrap_or("?").to_string();
-    Ok(ClipInfo { width, height, duration, fps, has_audio, codec })
+    Ok(ClipInfo { width, height, duration, fps, has_audio, codec, still: false })
 }
 
 /// La piste son d'un clip, en stéréo entrelacé à `rate` Hz : pour la jouer par le lecteur
@@ -163,6 +186,25 @@ pub fn audio(path: &Path, rate: u32) -> Result<Vec<f32>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_photos() {
+        let png = r#"{"streams":[{"codec_type":"video","codec_name":"png","width":640,"height":480}],"format":{"format_name":"png_pipe"}}"#;
+        let info = parse_probe(png).unwrap();
+        assert!(info.still && !info.has_audio);
+        assert_eq!((info.width, info.height, info.duration), (640, 480, 0.0));
+        let jpeg = r#"{"streams":[{"codec_type":"video","codec_name":"mjpeg","width":8,"height":8,"duration":"0.04"}],
+            "format":{"format_name":"image2","duration":"0.04"}}"#;
+        assert!(parse_probe(jpeg).unwrap().still);
+        // HEIC d'iPhone : des tuiles d'une image chacune, sans durée.
+        let heic = r#"{"streams":[{"codec_type":"video","codec_name":"hevc","width":512,"height":512,"nb_frames":"1"}],
+            "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}"#;
+        assert!(parse_probe(heic).unwrap().still);
+        // GIF animé : il dure, c'est un clip.
+        let gif = r#"{"streams":[{"codec_type":"video","codec_name":"gif","width":8,"height":8,"avg_frame_rate":"10/1","duration":"2.0"}],
+            "format":{"format_name":"gif","duration":"2.0"}}"#;
+        assert!(!parse_probe(gif).unwrap().still);
+    }
 
     #[test]
     fn reads_ffprobe_answers() {

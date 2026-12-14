@@ -44,7 +44,8 @@ pub fn fit(info: &ClipInfo, max: (u32, u32)) -> (u32, u32) {
 
 /// Un clip en cours de décodage, depuis une position donnée.
 pub struct Decoder {
-    child: Child,
+    /// FFmpeg, pour un clip (une photo est lue par son fil, d'un coup).
+    child: Option<Child>,
     frames: Receiver<Frame>,
     /// Image reçue, pas encore à l'heure.
     pending: Option<Frame>,
@@ -55,6 +56,9 @@ impl Decoder {
     /// Lance FFmpeg sur `path` à partir de `from` secondes, en images de taille `size`
     /// (voir [`fit`]), à la cadence du clip.
     pub fn start(path: &Path, info: &ClipInfo, from: f64, size: (u32, u32)) -> Result<Self, String> {
+        if info.still {
+            return Self::image(path, size);
+        }
         let ffmpeg = tools::tool("ffmpeg").ok_or(tools::MISSING)?;
         let (width, height) = size;
         let fps = info.fps;
@@ -97,7 +101,23 @@ impl Decoder {
                 }
             })
             .map_err(|e| format!("fil de décodage : {e}"))?;
-        Ok(Self { child, frames, pending: None, ended: false })
+        Ok(Self { child: Some(child), frames, pending: None, ended: false })
+    }
+
+    /// Une photo : décodée une fois en arrière-plan, puis plus rien. Son image est à 0 s.
+    fn image(path: &Path, max: (u32, u32)) -> Result<Self, String> {
+        let (tx, frames) = bounded(1);
+        let path = path.to_path_buf();
+        std::thread::Builder::new()
+            .name("folie-photo".into())
+            .spawn(move || match load_image(&path, max) {
+                Ok(frame) => {
+                    let _ = tx.send(frame);
+                }
+                Err(e) => log::warn!("{e}"),
+            })
+            .map_err(|e| format!("fil de décodage : {e}"))?;
+        Ok(Self { child: None, frames, pending: None, ended: false })
     }
 
     /// La dernière image dont l'heure est passée (`position`, en secondes dans le fichier),
@@ -142,13 +162,125 @@ impl Decoder {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
 /// Une image du clip à `time` secondes, réduite pour tenir dans `max` : pour l'aperçu.
 pub fn still(path: &Path, info: &ClipInfo, time: f64, max: (u32, u32)) -> Result<Frame, String> {
+    if info.still {
+        return load_image(path, max);
+    }
     let mut decoder = Decoder::start(path, info, time.clamp(0.0, (info.duration - 0.05).max(0.0)), fit(info, max))?;
     decoder.first(std::time::Duration::from_secs(10)).ok_or_else(|| format!("{} : pas d'image à {time:.1} s", path.display()))
+}
+
+/// Une photo, redressée (rotation EXIF) et réduite pour tenir dans `max`. FFmpeg la sort
+/// en PAM : l'en-tête donne la taille réelle, ce que FFprobe ne sait pas toujours (HEIC en
+/// tuiles, rotation).
+pub fn load_image(path: &Path, max: (u32, u32)) -> Result<Frame, String> {
+    let ffmpeg = tools::tool("ffmpeg").ok_or(tools::MISSING)?;
+    let output = tools::command(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-an", "-sn", "-dn", "-pix_fmt", "rgba", "-c:v", "pam", "-f", "image2pipe", "-"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("ffmpeg : {e}"))?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("{} : {}", path.display(), error.trim()));
+    }
+    let (width, height, rgba) = parse_pam(&output.stdout).ok_or_else(|| format!("{} : image illisible", path.display()))?;
+    let (width, height, rgba) = shrink(width, height, rgba, max);
+    Ok(Frame { time: 0.0, width, height, rgba: Arc::new(rgba), serial: SERIAL.fetch_add(1, Ordering::Relaxed) })
+}
+
+/// Image PAM en RGBA : taille et pixels.
+fn parse_pam(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    const END: &[u8] = b"ENDHDR\n";
+    let header_end = data.windows(END.len()).position(|w| w == END)? + END.len();
+    let header = std::str::from_utf8(&data[..header_end]).ok()?;
+    let mut lines = header.lines();
+    if lines.next()? != "P7" {
+        return None;
+    }
+    let (mut width, mut height, mut depth) = (0u32, 0u32, 0u32);
+    for line in lines {
+        let mut words = line.split_whitespace();
+        let (key, value) = (words.next().unwrap_or_default(), words.next().and_then(|v| v.parse().ok()));
+        match key {
+            "WIDTH" => width = value?,
+            "HEIGHT" => height = value?,
+            "DEPTH" => depth = value?,
+            "MAXVAL" if value != Some(255) => return None,
+            _ => {}
+        }
+    }
+    let size = width as usize * height as usize * 4;
+    let pixels = data.get(header_end..header_end + size)?;
+    (width > 0 && height > 0 && depth == 4).then(|| (width, height, pixels.to_vec()))
+}
+
+/// Réduit une image pour tenir dans `max`, proportions gardées : chaque pixel est la
+/// moyenne de ceux qu'il couvre (pas de crénelage sur une photo très fine).
+fn shrink(width: u32, height: u32, rgba: Vec<u8>, max: (u32, u32)) -> (u32, u32, Vec<u8>) {
+    let scale = (max.0.max(1) as f64 / width as f64).min(max.1.max(1) as f64 / height as f64);
+    if scale >= 1.0 {
+        return (width, height, rgba);
+    }
+    let (w, h) = (((width as f64 * scale).round() as u32).max(1), ((height as f64 * scale).round() as u32).max(1));
+    let mut out = vec![0u8; w as usize * h as usize * 4];
+    let span = |i: u32, n: u32, total: u32| {
+        let a = (i as u64 * total as u64 / n as u64) as usize;
+        let b = (((i as u64 + 1) * total as u64).div_ceil(n as u64) as usize).max(a + 1);
+        a..b
+    };
+    for y in 0..h {
+        let rows = span(y, h, height);
+        for x in 0..w {
+            let columns = span(x, w, width);
+            let mut sum = [0u32; 4];
+            for row in rows.clone() {
+                let line = &rgba[row * width as usize * 4..];
+                for column in columns.clone() {
+                    for (c, total) in sum.iter_mut().enumerate() {
+                        *total += line[column * 4 + c] as u32;
+                    }
+                }
+            }
+            let count = (rows.len() * columns.len()) as u32;
+            let at = (y as usize * w as usize + x as usize) * 4;
+            for c in 0..4 {
+                out[at + c] = ((sum[c] + count / 2) / count) as u8;
+            }
+        }
+    }
+    (w, h, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_pam_and_shrinks() {
+        let mut data = b"P7\nWIDTH 4\nHEIGHT 2\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".to_vec();
+        // Moitié gauche blanche, moitié droite noire.
+        for _ in 0..2 {
+            for x in 0..4 {
+                data.extend(if x < 2 { [255, 255, 255, 255] } else { [0, 0, 0, 255] });
+            }
+        }
+        let (w, h, rgba) = parse_pam(&data).unwrap();
+        assert_eq!((w, h, rgba.len()), (4, 2, 32));
+        assert!(parse_pam(&data[..data.len() - 1]).is_none(), "image tronquée");
+        let (w, h, small) = shrink(w, h, rgba.clone(), (2, 2));
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(small, [255, 255, 255, 255, 0, 0, 0, 255]);
+        assert_eq!(shrink(4, 2, rgba.clone(), (100, 100)).2, rgba, "jamais agrandie");
+    }
 }

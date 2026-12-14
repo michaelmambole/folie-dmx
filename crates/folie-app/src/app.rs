@@ -3514,6 +3514,45 @@ mod tests {
         }
         assert!(seen && !harness.state().video.showing(), "lancé puis éteint par son marqueur");
         harness.get_by_label("Aperçu : noir, aucun clip en cours");
+
+        // Une photo : tenue jusqu'à l'arrêt, sans entrée, boucle, volume ni marqueurs.
+        let photo = dir.path().join("affiche.png");
+        let made = folie_video::tools::command(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=480x640", "-frames:v", "1"])
+            .arg(&photo)
+            .status()
+            .unwrap()
+            .success();
+        assert!(made);
+        let number = harness.state_mut().import_videos(std::slice::from_ref(&photo)).unwrap();
+        harness.state_mut().video.selected = Some(number);
+        let mut ready = false;
+        for _ in 0..100 {
+            settle(&mut harness);
+            if harness.query_by_label_contains("Photo, 480 × 640, png").is_some() {
+                ready = true;
+                break;
+            }
+        }
+        assert!(ready, "photo lue");
+        harness.get_by_label("Durée");
+        assert!(harness.query_by_label("Boucle").is_none() && harness.query_by_label("Marqueurs").is_none());
+        harness.get_by_label("Lancer").click();
+        for _ in 0..100 {
+            settle(&mut harness);
+            if harness.state().video.showing() {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        settle(&mut harness);
+        assert!(harness.state().video.showing(), "la photo reste");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            harness.render().expect("rendu").save(std::path::Path::new(&dir).join("video-photo.png")).expect("écriture de l'image");
+        }
+        command(&mut harness, &format!("Video {number} Off"));
+        settle(&mut harness);
+        assert!(!harness.state().video.showing());
     }
 
     /// La case « Cue only » de la fenêtre Cues : Store Cue protège la cue suivante.

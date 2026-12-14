@@ -62,6 +62,10 @@ struct Layer {
 
 impl Layer {
     fn end(&self) -> f64 {
+        // Photo : tenue jusqu'à l'arrêt, ou pendant la durée donnée.
+        if self.info.still {
+            return self.settings.end.unwrap_or(f64::INFINITY).max(0.01);
+        }
         self.settings.end.unwrap_or(self.info.duration).min(self.info.duration).max(self.settings.start + 0.01)
     }
 
@@ -131,7 +135,7 @@ impl Layer {
             self.shown = Some(frame);
         }
         // Fichier plus court qu'annoncé : fini quand la dernière image a fait son temps.
-        if !self.settings.looped && self.decoder.ended() {
+        if !self.settings.looped && !self.info.still && self.decoder.ended() {
             let last = self.shown.as_ref().map_or(self.settings.start, |f| f.time);
             if position > last + 2.0 / self.info.fps {
                 return false;
@@ -160,7 +164,12 @@ impl VideoPlayer {
 
     /// Joue un clip ; celui qui passait descend pendant le fondu d'entrée du nouveau. Un clip
     /// déjà en cours sous ce numéro repart du début.
-    pub fn play(&mut self, id: u32, path: &Path, info: ClipInfo, settings: PlaySettings, now: Instant) -> Result<(), String> {
+    pub fn play(&mut self, id: u32, path: &Path, info: ClipInfo, mut settings: PlaySettings, now: Instant) -> Result<(), String> {
+        if info.still {
+            // Une photo n'a ni entrée ni boucle : sa sortie est la durée où elle reste.
+            settings.start = 0.0;
+            settings.looped = false;
+        }
         let decoder = Decoder::start(path, &info, settings.start, fit(&info, self.size))?;
         self.layers.retain(|l| l.id != id);
         for layer in &mut self.layers {
@@ -261,6 +270,63 @@ mod tests {
             .status()
             .ok()?;
         status.success().then_some(path)
+    }
+
+    /// Une photo de test, écrite à la main (PPM, que FFmpeg lit) : 64 x 32, blanche.
+    fn test_photo(dir: &Path) -> PathBuf {
+        let path = dir.join("photo.ppm");
+        let mut data = b"P6\n64 32\n255\n".to_vec();
+        data.extend(std::iter::repeat_n(255u8, 64 * 32 * 3));
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    #[test]
+    fn holds_a_photo() {
+        let dir = tempfile::tempdir().unwrap();
+        if tools::tool("ffmpeg").is_none() {
+            return;
+        }
+        let path = test_photo(dir.path());
+        let info = tools::probe(&path).unwrap();
+        assert!(info.still, "{info:?}");
+        assert_eq!((info.width, info.height, info.duration), (64, 32, 0.0));
+
+        let mut player = VideoPlayer::new((32, 32));
+        let t0 = Instant::now();
+        let at = |s: f64| t0 + Duration::from_secs_f64(s);
+        // Entrée et boucle sans effet sur une photo.
+        let settings = PlaySettings { start: 5.0, looped: true, fade_in: 1.0, ..Default::default() };
+        player.play(1, &path, info.clone(), settings, t0).unwrap();
+        let shown = |player: &mut VideoPlayer, now| {
+            for _ in 0..300 {
+                let pictures = player.update(now);
+                if !pictures.is_empty() {
+                    return pictures;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Vec::new()
+        };
+        let pictures = shown(&mut player, at(0.5));
+        assert_eq!(pictures.len(), 1);
+        let frame = &pictures[0].frame;
+        assert_eq!((frame.width, frame.height), (32, 16), "réduite, proportions gardées");
+        assert_eq!(frame.rgba[..4], [255, 255, 255, 255]);
+        assert!((pictures[0].opacity - 0.5).abs() < 0.01);
+        // Tenue tant qu'on ne l'arrête pas.
+        let pictures = player.update(at(3600.0));
+        assert_eq!((pictures.len(), pictures[0].opacity), (1, 1.0));
+        player.stop(1, 2.0, at(3600.0));
+        assert!((player.update(at(3601.0))[0].opacity - 0.5).abs() < 0.01);
+        assert!(player.update(at(3602.1)).is_empty());
+
+        // Une durée : elle part seule, après son fondu de sortie.
+        let timed = PlaySettings { end: Some(2.0), fade_out: 1.0, ..Default::default() };
+        player.play(2, &path, info, timed, t0).unwrap();
+        assert_eq!(shown(&mut player, at(0.1)).len(), 1);
+        assert!((player.update(at(1.5))[0].opacity - 0.5).abs() < 0.01);
+        assert!(player.update(at(2.1)).is_empty());
     }
 
     /// Attend que le décodeur ait l'image voulue : `update` ne bloque jamais.

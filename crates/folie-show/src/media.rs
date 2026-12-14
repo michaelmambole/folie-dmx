@@ -72,10 +72,19 @@ impl Default for Video {
     }
 }
 
+/// Extensions des photos qu'on peut projeter (une image tenue jusqu'à l'arrêt).
+pub const PHOTO_EXTENSIONS: [&str; 10] = ["png", "jpg", "jpeg", "heic", "heif", "avif", "tif", "tiff", "bmp", "webp"];
+
 impl Video {
     pub fn from_file(file: &Path) -> Self {
         let name = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         Self { name, file: file.to_path_buf(), ..Default::default() }
+    }
+
+    /// Une photo plutôt qu'un clip, d'après l'extension du fichier. Pour une photo, `end`
+    /// est la durée où elle reste (`None` : jusqu'à l'arrêt).
+    pub fn is_photo(&self) -> bool {
+        self.file.extension().and_then(|e| e.to_str()).is_some_and(|e| PHOTO_EXTENSIONS.contains(&e.to_lowercase().as_str()))
     }
 }
 

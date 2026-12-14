@@ -477,12 +477,13 @@ le casque.
 
 ## Vidéos
 
-Les clips de la fenêtre Vidéos sont projetés en plein écran sur l'écran choisi (le
-vidéoprojecteur). Un clip qui part fait descendre celui d'avant pendant son fondu d'entrée.
+Les clips et les photos de la fenêtre Vidéos sont projetés en plein écran sur l'écran
+choisi (le vidéoprojecteur). Un clip qui part fait descendre celui d'avant pendant son
+fondu d'entrée. Une photo reste jusqu'à son arrêt, au clip suivant ou à la fin de sa durée.
 
 | Commande | Effet |
 |---|---|
-| `Video 2` | projette le clip 2 (avec son son) |
+| `Video 2` | projette le clip 2 (avec son son), ou la photo 2 |
 | `Video 2 Off` | l'éteint net |
 | `Video 2 Off Fade 2` | l'éteint en fondu au noir de 2 s |
 | `Video Off` | éteint tous les clips ; `Video Off Fade 2` en fondu |

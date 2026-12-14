@@ -2,7 +2,7 @@
 
 Folie joue les sons du spectacle et les synchronise avec la lumière : une cue lance un
 son, un son fait partir des cues ou des commandes à des moments précis. Il projette aussi
-des clips vidéo sur un vidéoprojecteur. Pour de petites formes, une seule machine suffit à
+des clips vidéo et des photos sur un vidéoprojecteur. Pour de petites formes, une seule machine suffit à
 la régie son, lumière et vidéo.
 
 > La lecture des sons n'a encore été essayée qu'avec un mélangeur muet. Signalez
@@ -98,7 +98,7 @@ ni groupes d'exclusion. `Sound Off` ne la coupe pas.
 
 ## La fenêtre Vidéos
 
-Folie projette des clips en plein écran sur un second écran : un vidéoprojecteur branché
+Folie projette des clips et des photos en plein écran sur un second écran : un vidéoprojecteur branché
 en HDMI, un écran LED, une télévision.
 
 ![La fenêtre Vidéos : un clip projeté, ses fondus, un marqueur, et l'aperçu de la sortie.](captures/videos.png){width=100%}
@@ -120,9 +120,10 @@ en HDMI, un écran LED, une télévision.
 
 ### Les clips
 
-**Importer des clips…** ou glisser des fichiers sur la fenêtre : MP4, MOV, M4V, MKV, WEBM,
-AVI, MPG, MXF. Comme les sons, ils sont copiés à côté du show à l'enregistrement, dans le
-dossier `concert-videos`.
+**Importer…** ou glisser des fichiers sur la fenêtre : des vidéos (MP4, MOV, M4V, MKV,
+WEBM, AVI, MPG, MXF) ou des photos (PNG, JPEG, HEIC, HEIF, AVIF, TIFF, BMP, WEBP). Comme
+les sons, ils sont copiés à côté du show à l'enregistrement, dans le dossier
+`concert-videos`.
 
 Pour chaque clip :
 
@@ -136,7 +137,12 @@ Pour chaque clip :
 - des **marqueurs**, comme pour les sons : une commande part quand la projection passe
   leur temps (`Go Executor 2`, `Macro 3`, `Video 4`…).
 
-Un clip se lance avec `Video 2`, depuis la ligne de commande, la commande « Au départ »
+Une **photo** n'a que trois réglages : sa **durée** (*jusqu'à l'arrêt* par défaut : elle
+reste jusqu'à `Video Off` ou au clip suivant) et ses **fondus** d'entrée et de sortie. Une
+photo prise en portrait au téléphone est redressée, et projetée avec des bandes noires sur
+les côtés.
+
+Un clip ou une photo se lance avec `Video 2`, depuis la ligne de commande, la commande « Au départ »
 d'une cue, une macro, un marqueur de son, la télécommande ou l'OSC. `Video 2 Off Fade 3`
 l'éteint en 3 secondes.
 

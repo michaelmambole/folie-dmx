@@ -1449,7 +1449,8 @@ pub fn cues_window(ui: &mut egui::Ui, console: &mut Console, snapshot: &Snapshot
                                 for n in console.show.sounds.keys() {
                                     ui.selectable_value(&mut chosen, TimeSource::Sound(*n), label_of(TimeSource::Sound(*n)));
                                 }
-                                for n in console.show.videos.keys() {
+                                // Une photo ne joue rien : pas de temps à suivre.
+                                for (n, _) in console.show.videos.iter().filter(|(_, v)| !v.is_photo()) {
                                     ui.selectable_value(&mut chosen, TimeSource::Video(*n), label_of(TimeSource::Video(*n)));
                                 }
                             })

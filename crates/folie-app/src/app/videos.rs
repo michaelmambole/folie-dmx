@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, RichText, ViewportBuilder, ViewportId};
 use folie_control::timecode::TimeSource;
-use folie_show::media::{Marker, Video};
+use folie_show::media::{Marker, PHOTO_EXTENSIONS, Video};
 
 use super::FolieApp;
 use super::sounds::duration_text;
@@ -109,15 +109,15 @@ impl FolieApp {
         // Fichiers glissés sur la fenêtre.
         let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if !dropped.is_empty() {
-            let files: Vec<PathBuf> = dropped.iter().filter(|p| is_video(p)).cloned().collect();
+            let files: Vec<PathBuf> = dropped.iter().filter(|p| is_media(p)).cloned().collect();
             let ignored = dropped.len() - files.len();
             if let Some(first) = self.import_videos(&files) {
                 self.video.selected = Some(first);
             }
             self.command_line.feedback = Some(match (files.len(), ignored) {
-                (0, _) => (false, format!("Aucun clip reconnu ({})", VIDEO_EXTENSIONS.join(", ").to_uppercase())),
-                (n, 0) => (true, format!("{n} clip(s) ajouté(s)")),
-                (n, i) => (true, format!("{n} clip(s) ajouté(s), {i} fichier(s) ignoré(s)")),
+                (0, _) => (false, format!("Aucun clip ni photo reconnu ({})", known_extensions())),
+                (n, 0) => (true, format!("{n} fichier(s) ajouté(s)")),
+                (n, i) => (true, format!("{n} fichier(s) ajouté(s), {i} ignoré(s)")),
             });
         }
         self.video_output_bar(ui);
@@ -139,7 +139,7 @@ impl FolieApp {
                     Some(number) => self.video_editor(ui, number, positions.get(&number).copied()),
                     None => {
                         ui.add_space(20.0);
-                        let text = format!("Aucun clip. Importez ou glissez ici des fichiers : {}.", VIDEO_EXTENSIONS.join(", ").to_uppercase());
+                        let text = format!("Aucun clip. Importez ou glissez ici des vidéos ou des photos : {}.", known_extensions());
                         ui.label(RichText::new(text).color(theme::MUTED));
                     }
                 }
@@ -233,6 +233,10 @@ impl FolieApp {
             for (number, video) in &self.console.show.videos {
                 let playing = positions.contains_key(number);
                 let duration = match self.video.clip(video) {
+                    Some(ClipState::Ready(info)) if info.still => match video.end {
+                        Some(end) => format!("photo {}", duration_text(end)),
+                        None => "photo".into(),
+                    },
                     Some(ClipState::Ready(info)) => duration_text(info.duration),
                     Some(ClipState::Probing) => "…".into(),
                     Some(ClipState::Failed(_)) => "illisible".into(),
@@ -250,9 +254,14 @@ impl FolieApp {
             }
         });
         ui.add_space(4.0);
-        let help = "Ou glissez des fichiers sur cette fenêtre. Ils seront copiés à côté du show à l'enregistrement";
-        if ui.button("Importer des clips…").on_hover_text(help).clicked()
-            && let Some(files) = rfd::FileDialog::new().add_filter("Vidéo", &VIDEO_EXTENSIONS).pick_files()
+        let help = "Vidéos ou photos ; ou glissez des fichiers sur cette fenêtre. Ils seront copiés à côté du show à l'enregistrement";
+        let all: Vec<&str> = VIDEO_EXTENSIONS.iter().chain(&PHOTO_EXTENSIONS).copied().collect();
+        if ui.button("Importer…").on_hover_text(help).clicked()
+            && let Some(files) = rfd::FileDialog::new()
+                .add_filter("Vidéos et photos", &all)
+                .add_filter("Vidéos", &VIDEO_EXTENSIONS)
+                .add_filter("Photos", &PHOTO_EXTENSIONS)
+                .pick_files()
             && let Some(first) = self.import_videos(&files)
         {
             self.video.selected = Some(first);
@@ -280,6 +289,7 @@ impl FolieApp {
             Some(ClipState::Ready(info)) => Some(info.clone()),
             _ => None,
         };
+        let photo = info.as_ref().map_or(video.is_photo(), |i| i.still);
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Clip {number}")).strong());
             let label = ui.label("Nom");
@@ -288,6 +298,10 @@ impl FolieApp {
         let file = video.file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
         ui.label(RichText::new(file).size(11.5).color(theme::MUTED)).on_hover_text(video.file.display().to_string());
         match &state {
+            Some(ClipState::Ready(info)) if info.still => {
+                let text = format!("Photo, {} × {}, {}", info.width, info.height, info.codec);
+                ui.label(RichText::new(text).size(11.5).color(theme::MUTED));
+            }
             Some(ClipState::Ready(info)) => {
                 let sound = if !info.has_audio {
                     ", sans son"
@@ -330,6 +344,14 @@ impl FolieApp {
             }
         });
         ui.add_space(4.0);
+        if photo {
+            self.photo_settings(ui, &mut edited);
+            if edited != video {
+                self.console.show.videos.insert(number, edited);
+                self.mark_dirty();
+            }
+            return;
+        }
         let end_max = info.as_ref().map_or(36_000.0, |i| i.duration);
         egui::Grid::new("video_settings").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
             let label = ui.label("Entrée");
@@ -369,6 +391,40 @@ impl FolieApp {
             self.console.show.videos.insert(number, edited);
             self.mark_dirty();
         }
+    }
+
+    /// Réglages d'une photo : combien de temps elle reste, ses fondus.
+    fn photo_settings(&mut self, ui: &mut egui::Ui, video: &mut Video) {
+        egui::Grid::new("photo_settings").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
+            let label = ui.label("Durée");
+            let mut hold = video.end.unwrap_or(0.0);
+            let response = ui
+                .add(
+                    egui::DragValue::new(&mut hold)
+                        .range(0.0..=36_000.0)
+                        .speed(0.1)
+                        .max_decimals(1)
+                        .custom_formatter(|v, _| if v <= 0.0 { "jusqu'à l'arrêt".into() } else { format!("{v:.1} s") }),
+                )
+                .labelled_by(label.id)
+                .on_hover_text("0 : la photo reste jusqu'à Video Off ou au clip suivant");
+            if response.changed() {
+                video.end = (hold > 0.0).then_some(hold);
+            }
+            ui.end_row();
+            let label = ui.label("Fondu d'entrée");
+            ui.add(egui::DragValue::new(&mut video.fade_in).range(0.0..=60.0).speed(0.05).suffix(" s").max_decimals(2))
+                .labelled_by(label.id)
+                .on_hover_text("Depuis le noir ; le clip d'avant descend pendant ce temps (fondu enchaîné)");
+            let label = ui.label("Fondu de sortie");
+            ui.add(egui::DragValue::new(&mut video.fade_out).range(0.0..=60.0).speed(0.05).suffix(" s").max_decimals(2))
+                .labelled_by(label.id)
+                .on_hover_text("Vers le noir : à la fin de la durée, ou avec le bouton Arrêter");
+            ui.end_row();
+        });
+        ui.add_space(6.0);
+        let text = "Une photo reste à l'écran jusqu'à Video Off, au clip suivant, ou la fin de sa durée.";
+        ui.label(RichText::new(text).size(11.5).color(theme::MUTED));
     }
 
     fn video_markers(&mut self, ui: &mut egui::Ui, video: &mut Video, duration: Option<f64>, position: Option<f64>) {
@@ -418,6 +474,13 @@ impl FolieApp {
 /// Extensions des clips reconnus à l'import.
 pub(crate) const VIDEO_EXTENSIONS: [&str; 9] = ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mpg", "mpeg", "mxf"];
 
-fn is_video(path: &std::path::Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_lowercase().as_str()))
+/// Un clip ou une photo, d'après l'extension.
+fn is_media(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.iter().chain(&PHOTO_EXTENSIONS).any(|known| *known == e.to_lowercase()))
+}
+
+fn known_extensions() -> String {
+    VIDEO_EXTENSIONS.iter().chain(&PHOTO_EXTENSIONS).copied().collect::<Vec<_>>().join(", ").to_uppercase()
 }
