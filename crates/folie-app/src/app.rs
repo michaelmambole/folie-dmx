@@ -30,6 +30,7 @@ mod midi;
 mod remote;
 mod sound;
 mod sounds;
+mod videos;
 mod welcome;
 mod windows;
 
@@ -278,6 +279,8 @@ pub struct FolieApp {
     /// Lecture des sons du show.
     pub(crate) playback: crate::playback_sound::SoundPlayback,
     pub(crate) sounds_view: sounds::SoundsView,
+    /// Clips et sortie plein écran sur le vidéoprojecteur.
+    pub(crate) video: crate::video_output::VideoOutput,
     /// Adresses de cet ordinateur, montrées pour la télécommande et l'OSC.
     addresses: crate::network::AddressCache,
     /// Fenêtre « À propos » ouverte.
@@ -334,6 +337,7 @@ impl FolieApp {
         let osc_settings = storage.osc();
         let midi_settings = storage.midi();
         let sound_output = storage.sound_output();
+        let video_display = storage.video_display();
         let sound_preview_output = storage.sound_preview_output();
         let sound_preview_pair = storage.sound_preview_pair();
         let sound_settings = storage.sound();
@@ -384,6 +388,7 @@ impl FolieApp {
                 playback
             },
             sounds_view: Default::default(),
+            video: crate::video_output::VideoOutput::new(video_display),
             addresses: Default::default(),
             about_open: false,
             help: Default::default(),
@@ -940,6 +945,7 @@ impl eframe::App for FolieApp {
             self.mark_dirty();
         }
         self.show_windows(&ctx);
+        self.show_video_output(&ctx);
         self.gesture_checkpoint(&ctx);
 
         self.file_modals(&ctx);
@@ -3405,6 +3411,81 @@ mod tests {
         let executors = &harness.state().console.show.executors;
         assert!(executors.contains_key(&8));
         assert_ne!(executors[&8].sequence, executors[&6].sequence);
+    }
+
+    /// Fenêtre Vidéos : choix de l'écran du projecteur, mire, puis un clip dans la sortie et
+    /// l'aperçu ; Tout arrêter remet au noir.
+    #[test]
+    fn video_output_on_the_chosen_screen() {
+        use crate::screens::Display;
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Videos,
+            placement: Placement::at_size(egui::pos2(700.0, 40.0), egui::vec2(560.0, 460.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(1400.0, 900.0));
+        let screen = |name: &str, x: f32, primary: bool| Display {
+            name: name.into(),
+            rect: egui::Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(1920.0, 1080.0)),
+            pixels: (1920, 1080),
+            primary,
+        };
+        harness.state_mut().video.set_displays(vec![screen("Écran intégré", 0.0, true), screen("Epson EB-W", 1920.0, false)]);
+        settle(&mut harness);
+        harness.get_by_label("Pas de sortie : choisissez l'écran du vidéoprojecteur.");
+        assert!(harness.query_by_label("Sortie vidéo").is_none());
+
+        harness.get_by_role_and_label(Role::ComboBox, "Écran").click();
+        settle(&mut harness);
+        harness.get_by_label("Epson EB-W — 1920 × 1080").click();
+        settle(&mut harness);
+        assert_eq!(harness.state().video.display, "Epson EB-W");
+        harness.get_by_label("Sortie en plein écran ; Échap sur la sortie la coupe.");
+        harness.get_by_label("Sortie vidéo");
+
+        harness.get_by_label("Mire").click();
+        settle(&mut harness);
+        assert!(harness.state().video.pattern);
+        harness.get_by_label("Aperçu : la mire");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            harness.render().expect("rendu").save(std::path::Path::new(&dir).join("video-mire.png")).expect("écriture de l'image");
+        }
+        harness.get_by_label("Mire").click();
+        settle(&mut harness);
+
+        let Some(ffmpeg) = folie_video::tools::tool("ffmpeg") else {
+            eprintln!("FFmpeg absent : fin du test vidéo sautée");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mire.mp4");
+        let made = folie_video::tools::command(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=5"])
+            .args(["-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success();
+        assert!(made);
+        let info = folie_video::probe(&path).unwrap();
+        harness.state_mut().video.player.play(1, &path, info, Default::default(), Instant::now()).unwrap();
+        for _ in 0..100 {
+            settle(&mut harness);
+            if harness.state().video.showing() {
+                break;
+            }
+        }
+        settle(&mut harness);
+        harness.get_by_label("Aperçu de la sortie");
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            harness.render().expect("rendu").save(std::path::Path::new(&dir).join("video-sortie.png")).expect("écriture de l'image");
+        }
+        harness.get_by_label("Tout arrêter").click();
+        settle(&mut harness);
+        assert!(!harness.state().video.showing());
+        harness.get_by_label("Aperçu : noir, aucun clip en cours");
     }
 
     /// La case « Cue only » de la fenêtre Cues : Store Cue protège la cue suivante.

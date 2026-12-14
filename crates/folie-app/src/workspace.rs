@@ -20,12 +20,13 @@ pub enum WindowKind {
     Macros,
     Sound,
     Sounds,
+    Videos,
     Midi,
     FixtureEditor,
 }
 
 impl WindowKind {
-    pub const ALL: [WindowKind; 15] = [
+    pub const ALL: [WindowKind; 16] = [
         Self::Patch,
         Self::Fixtures,
         Self::Groups,
@@ -38,6 +39,7 @@ impl WindowKind {
         Self::Stage,
         Self::Macros,
         Self::Sounds,
+        Self::Videos,
         Self::Sound,
         Self::Midi,
         Self::FixtureEditor,
@@ -58,13 +60,14 @@ impl WindowKind {
             Self::Macros => "Macros",
             Self::Sound => "Réaction au son",
             Self::Sounds => "Sons",
+            Self::Videos => "Vidéos",
             Self::Midi => "MIDI",
             Self::FixtureEditor => "Éditeur de fiches",
         }
     }
 
     /// ⌘1, ⌘2… dans l'ordre du menu Fenêtres ; les chiffres épuisés, Fixtures prend ⌘F
-    /// ; Sons, Réaction au son, MIDI et Éditeur de fiches n'en ont pas.
+    /// ; Sons, Vidéos, Réaction au son, MIDI et Éditeur de fiches n'en ont pas.
     pub fn key(self) -> Option<Key> {
         Some(match self {
             Self::Patch => Key::Num1,
@@ -78,7 +81,7 @@ impl WindowKind {
             Self::Tracking => Key::Num8,
             Self::Stage => Key::Num9,
             Self::Macros => Key::Num0,
-            Self::Sound | Self::Sounds | Self::Midi | Self::FixtureEditor => return None,
+            Self::Sound | Self::Sounds | Self::Videos | Self::Midi | Self::FixtureEditor => return None,
         })
     }
 
@@ -96,6 +99,7 @@ impl WindowKind {
             Self::Macros => egui::vec2(560.0, 460.0),
             Self::Sound => egui::vec2(520.0, 560.0),
             Self::Sounds => egui::vec2(960.0, 420.0),
+            Self::Videos => egui::vec2(560.0, 420.0),
             Self::Midi => egui::vec2(640.0, 600.0),
             Self::FixtureEditor => egui::vec2(1040.0, 700.0),
         }

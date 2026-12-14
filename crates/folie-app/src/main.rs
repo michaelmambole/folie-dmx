@@ -25,8 +25,7 @@ mod stage_ui;
 mod theme;
 mod timing_ui;
 mod tracking_ui;
-// Branché sur la sortie plein écran à l'étape suivante ; essayé par `examples/video.rs`.
-#[allow(dead_code)]
+mod video_output;
 mod video_screen;
 mod workspace;
 

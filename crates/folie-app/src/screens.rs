@@ -23,6 +23,44 @@ pub fn displays() -> Vec<Rect> {
         .collect()
 }
 
+/// Un écran branché, pour choisir la sortie vidéo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Display {
+    pub name: String,
+    /// En points, dans l'espace des écrans.
+    pub rect: Rect,
+    /// Taille en pixels.
+    pub pixels: (u32, u32),
+    pub primary: bool,
+}
+
+/// Écrans branchés, avec leur nom, l'écran principal en premier.
+pub fn named_displays() -> Vec<Display> {
+    let mut list = display_info::DisplayInfo::all().unwrap_or_default();
+    list.sort_by_key(|d| !d.is_primary);
+    let mut seen: Vec<String> = Vec::new();
+    list.iter()
+        .map(|d| {
+            let base = if d.friendly_name.trim().is_empty() { d.name.clone() } else { d.friendly_name.clone() };
+            // Deux projecteurs du même modèle : numérotés.
+            let mut name = base.clone();
+            let mut n = 2;
+            while seen.contains(&name) {
+                name = format!("{base} {n}");
+                n += 1;
+            }
+            seen.push(name.clone());
+            let scale = if d.scale_factor > 0.0 { d.scale_factor } else { 1.0 };
+            Display {
+                name,
+                rect: Rect::from_min_size(pos2(d.x as f32, d.y as f32), vec2(d.width as f32, d.height as f32)),
+                pixels: ((d.width as f32 * scale).round() as u32, (d.height as f32 * scale).round() as u32),
+                primary: d.is_primary,
+            }
+        })
+        .collect()
+}
+
 /// La barre de titre de la fenêtre est-elle suffisamment sur un écran pour être attrapée ?
 fn reachable(placement: &Placement, displays: &[Rect]) -> bool {
     let (Some(position), Some(size)) = (placement.position(), placement.size()) else { return true };

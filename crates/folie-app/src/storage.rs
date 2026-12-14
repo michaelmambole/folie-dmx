@@ -82,6 +82,9 @@ struct Settings {
     /// Paire de sorties de la pré-écoute : 0 pour 1-2, 1 pour 3-4…
     #[serde(default)]
     sound_preview_pair: u32,
+    /// Écran de la sortie vidéo (vidéoprojecteur), par son nom ; vide : aucun.
+    #[serde(default)]
+    video_display: String,
     /// Grand Master (0 à 1) ; absent : 100 %. Gardé avec la machine, pas dans le show.
     #[serde(default)]
     grand_master: Option<f32>,
@@ -372,6 +375,14 @@ impl Storage {
 
     pub fn sound(&self) -> SoundSettings {
         self.settings().sound
+    }
+
+    pub fn video_display(&self) -> String {
+        self.settings().video_display
+    }
+
+    pub fn set_video_display(&self, display: &str) {
+        self.update_settings(|s| s.video_display = display.to_string());
     }
 
     pub fn sound_output(&self) -> String {

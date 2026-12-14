@@ -620,6 +620,7 @@ impl FolieApp {
             }
             WindowKind::Sound => self.sound_window(ui),
             WindowKind::Sounds => self.sounds_window(ui),
+            WindowKind::Videos => self.videos_window(ui),
             WindowKind::Midi => self.midi_window(ui),
         }
     }
