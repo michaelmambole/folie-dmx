@@ -60,7 +60,7 @@ for arch in arm64 x86_64; do
             --disable-shared --enable-static \
             --disable-ffplay --disable-doc --disable-network --disable-debug \
             --disable-devices --disable-indevs --disable-outdevs \
-            "${asm[@]}" >"$work/configure-$arch.log" 2>&1 || { tail -30 "$work/configure-$arch.log"; fail "configure $arch"; }
+            ${asm[@]+"${asm[@]}"} >"$work/configure-$arch.log" 2>&1 || { tail -30 "$work/configure-$arch.log"; fail "configure $arch"; }
         make -j"$(sysctl -n hw.ncpu)" >"$work/make-$arch.log" 2>&1 || { tail -30 "$work/make-$arch.log"; fail "make $arch"; }
     )
 done
@@ -70,7 +70,8 @@ mkdir -p "$out"
 for tool in ffmpeg ffprobe; do
     lipo -create -output "$out/$tool" "$work/src-arm64/$tool" "$work/src-x86_64/$tool"
     # Rien d'autre que les bibliothèques du système.
-    if otool -L "$out/$tool" | tail -n +2 | grep -v -e '^\s*/usr/lib/' -e '^\s*/System/Library/'; then
+    # (Lignes en retrait : les bibliothèques ; les autres nomment chaque architecture.)
+    if otool -L "$out/$tool" | grep $'^\t' | grep -v -e $'^\t/usr/lib/' -e $'^\t/System/Library/'; then
         fail "$tool dépend d'une bibliothèque hors du système"
     fi
 done
