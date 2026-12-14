@@ -190,6 +190,8 @@ pub struct Snapshot {
     /// Valeurs tenues par les executors (avant le programmer) : permet de dire
     /// d'où vient ce qui sort.
     pub stage: HashMap<ParamKey, u16>,
+    /// Pour chaque valeur de `stage`, l'executor qui la tient.
+    pub stage_sources: HashMap<ParamKey, u32>,
 }
 
 /// Point d'accès au moteur depuis l'interface.
@@ -879,6 +881,8 @@ impl Engine {
             playback.settle(clock);
         }
         let owners: HashSet<u32> = merged.values().map(|(_, _, e)| *e).collect();
+        self.state.stage_sources.clear();
+        self.state.stage_sources.extend(merged.iter().map(|(k, (_, _, e))| (*k, *e)));
         let values: HashMap<ParamKey, u16> = merged.into_iter().map(|(k, (_, v, _))| (k, v)).collect();
         self.stage.clone_from(&values);
         self.state.stage.clone_from(&values);

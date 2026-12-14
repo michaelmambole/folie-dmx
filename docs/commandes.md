@@ -40,11 +40,40 @@ puis `Fixture 2` repart de zéro.
 | `Fixture 1 Thru 6 At 0 Thru 100` | en éventail : 0 % pour la première, 100 % pour la dernière |
 | `Attribute "Pan" At 0 Thru 100 Thru 0` | aller-retour : le milieu de la sélection à 100 % |
 | `Preset 4.1` | applique le preset 4.1 à la sélection |
+| `Fixture 1 Thru 4 At Preset 4.1 Fade 3` | le preset, avec des temps (`Delay` aussi) ; le lien au preset est gardé |
+| `Fixture 1 Thru 4 At Fixture 7` | les valeurs de la fixture 7 (son programmer, sinon ce qu'elle sort) |
+| `Attribute "Pan" At Fixture 7` | seulement son pan ; `Fade` et `Delay` marchent aussi |
 | `Effect 2` | lance l'effet modèle 2 sur la sélection |
 | `Fixture 2 Release` | marque la sélection comme relâchée : la cue enregistrée la relâchera |
 | `Release` | idem, sur la sélection en cours |
 
 L'éventail suit l'ordre de sélection : `Fixture 6 Thru 1 At 0 Thru 100` le retourne.
+
+Avec `At Fixture 7`, chaque paramètre prend celui de même nom chez la fixture 7, à défaut
+celui du même attribut : deux modèles différents échangent ce qu'ils ont en commun. Une
+valeur que la fixture 7 tient d'un preset reste liée à ce preset.
+
+## Filtrer la sélection : IfOutput et IfProg
+
+| Commande | Garde les fixtures… |
+|---|---|
+| `IfOutput` | dont l'intensité qui sort est au-dessus de 0 |
+| `IfOutput At 50 Thru 75` | dont l'intensité qui sort est entre 50 et 75 % (`IfOutput At 100` : pile 100 %) |
+| `IfOutput Preset 4.1` | qui sortent les valeurs du preset 4.1, d'où qu'elles viennent |
+| `IfOutput Executor 3` | dont au moins une valeur qui sort vient de l'executor 3 |
+| `IfOutput Cue 5` | que change la cue 5, en cours sur l'executor sélectionné |
+| `IfProg` | qui ont des valeurs dans le programmer |
+| `IfProg Preset 4.1` | qui ont le preset 4.1 dans le programmer |
+| `IfProg Attribute "Pan"` | qui ont du pan dans le programmer |
+| `IfOutput Group 3`, `IfProg Group 3` | qui sont aussi dans le groupe 3 |
+
+Seul sur la ligne, le filtre cherche dans tout le patch. Après une sélection, il ne garde que
+les siennes : `Group 3 IfOutput`, `Fixture 1 Thru 20 IfProg`. Les filtres s'enchaînent :
+`Group 3 IfOutput Executor 2 IfProg`. La sélection devient ce qui reste, dans son ordre ; la
+ligne de commande dit combien. Si rien ne passe, la sélection ne change pas.
+
+L'intensité est celle qui sort vraiment, Grand Master compris. On compare à 0,5 % près, pour
+les fondus et les arrondis. Une valeur du programmer n'est pas comptée comme venant d'un executor.
 
 ### Fan et Wings : la forme des éventails
 
@@ -497,6 +526,8 @@ les autres partent en Art-Net.
 | Effect | `eff` |
 | Macro | `m` |
 | Delete | `de`, `del` |
+| IfOutput | `ifo` |
+| IfProg | `ifp` |
 | Fade | `fa` |
 | Wait | `w` |
 | Store | `st` (malgré Step) |

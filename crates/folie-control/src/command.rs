@@ -21,6 +21,8 @@
 //! Copy Cue 3 At 5   Move Cue 3 At 2.5   Copy Cue 3 At 5 Tracking
 //! Copy Group 3 At 7   Move Preset 4.1 At 5   Copy Macro 2 At 9   Move Executor 3 At 2.5
 //! Update Preset 4.1   Store Preset 4.1 Merge   Store Group 3 Merge
+//! Fixture 1 Thru 4 At Preset 4.1 Fade 3   Fixture 1 Thru 4 At Fixture 7   Attribute "Pan" At Fixture 7
+//! IfOutput   IfOutput At 50 Thru 75   Group 3 IfOutput Preset 4.1   IfOutput Executor 3   IfProg   IfProg Attribute "Pan"
 //! Oops   Highlight   Highlight Off   Next   Previous   All
 //! Pause   Pause Executor 3   Fixture 5 Park   Unpark   Unpark All   Speed 2 At 96
 //! Fixture 1 Thru 6 At 100 Delay 0 Thru 1   At 50 Fade 3   ProgTime   ProgTime 2   ProgTime Off
@@ -99,6 +101,8 @@ pub enum Keyword {
     Dmx,
     Universe,
     Merge,
+    IfOutput,
+    IfProg,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
@@ -107,7 +111,7 @@ pub enum Keyword {
 /// Pause et Park ; « de » et « del » restent Delete malgré Delay ; « fa » reste Fade malgré
 /// Fan, « w » Wait malgré Wings ; « st » reste Store malgré Step, « tr » Tracking malgré
 /// Transition.
-pub(crate) const ALIASES: [(&str, Keyword); 18] = [
+pub(crate) const ALIASES: [(&str, Keyword); 20] = [
     ("m", Keyword::Macro),
     ("g", Keyword::Group),
     ("gr", Keyword::Group),
@@ -126,9 +130,11 @@ pub(crate) const ALIASES: [(&str, Keyword); 18] = [
     ("w", Keyword::Wait),
     ("st", Keyword::Store),
     ("tr", Keyword::Tracking),
+    ("ifo", Keyword::IfOutput),
+    ("ifp", Keyword::IfProg),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 57] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 59] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -186,6 +192,8 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 57] = [
     ("dmx", Keyword::Dmx),
     ("universe", Keyword::Universe),
     ("merge", Keyword::Merge),
+    ("ifoutput", Keyword::IfOutput),
+    ("ifprog", Keyword::IfProg),
 ];
 
 impl Keyword {
@@ -248,6 +256,8 @@ impl Keyword {
             Self::Dmx => "Dmx",
             Self::Universe => "Universe",
             Self::Merge => "Merge",
+            Self::IfOutput => "IfOutput",
+            Self::IfProg => "IfProg",
         }
     }
 
@@ -414,6 +424,40 @@ pub enum Object {
     Macro(u32),
 }
 
+/// Filtre de sélection : `IfOutput …` (ce qui sort) ou `IfProg …` (le programmer).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Filter {
+    Output(OutputFilter),
+    Prog(ProgFilter),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OutputFilter {
+    /// Intensité au-dessus de 0.
+    On,
+    /// Intensité dans cette plage, en pourcentage.
+    Level { from: f32, to: f32 },
+    /// Sortent les valeurs de ce preset.
+    Preset(FeatureGroup, u32),
+    /// Au moins une valeur vient de cet executor.
+    Executor(ExecutorRef),
+    /// Changées par cette cue, en cours sur l'executor sélectionné.
+    Cue(CueNumber),
+    /// Font partie de ce groupe.
+    Group(u32),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProgFilter {
+    /// Ont des valeurs dans le programmer.
+    Any,
+    /// Ont ce preset dans le programmer.
+    Preset(FeatureGroup, u32),
+    /// Ont cet attribut dans le programmer.
+    Attribute(String),
+    Group(u32),
+}
+
 /// Une case que Copy et Move savent copier ou déplacer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -459,6 +503,13 @@ pub enum Command {
     /// valeurs du programmer s'ajoutent au preset ou y remplacent les leurs.
     /// `Update Preset 4.1` (`only_existing`) : seules les valeurs déjà dans le preset changent.
     Merge { object: Object, only_existing: bool },
+    /// `IfOutput`, `Group 3 IfProg Preset 4.1` : garde les fixtures qui passent tous les
+    /// filtres, parmi la sélection de la ligne ou, sans, parmi tout le patch.
+    Filter { selection: Option<Selection>, filters: Vec<Filter> },
+    /// `Fixture 1 Thru 4 At Preset 4.1 Fade 3` : le preset, avec des temps.
+    AtPreset { selection: Option<Selection>, family: FeatureGroup, number: u32, fade: Option<Time>, delay: Option<Time> },
+    /// `Fixture 1 Thru 4 At Fixture 7`, `Attribute "Pan" At Fixture 7` : les valeurs de la fixture 7.
+    AtFixture { selection: Option<Selection>, attribute: Option<String>, source: Target, fade: Option<Time>, delay: Option<Time> },
     Label { object: Object, name: String },
     Delete(Object),
     Clear,
@@ -881,6 +932,45 @@ impl Parser {
             }
         };
         Ok(to)
+    }
+
+    /// `IfOutput`, `IfOutput At 50 Thru 75`, `IfOutput Preset 4.1`, `IfOutput Executor 3`,
+    /// `IfOutput Cue 5`, `IfOutput Group 2` ; `IfProg`, `IfProg Preset 4.1`,
+    /// `IfProg Attribute "Pan"`, `IfProg Group 2`. `None` : plus de filtre.
+    fn filter(&mut self) -> Result<Option<Filter>, SyntaxError> {
+        if self.eat(Keyword::IfOutput) {
+            let filter = if self.eat(Keyword::At) {
+                let from = self.level()?;
+                let to = if self.eat(Keyword::Thru) { self.level()? } else { from };
+                OutputFilter::Level { from: from.min(to), to: from.max(to) }
+            } else if self.eat(Keyword::Preset) {
+                let (family, number) = self.preset_ref()?;
+                OutputFilter::Preset(family, number)
+            } else if self.eat(Keyword::Executor) {
+                OutputFilter::Executor(self.executor_ref()?)
+            } else if self.eat(Keyword::Cue) {
+                OutputFilter::Cue(self.cue_number()?)
+            } else if self.eat(Keyword::Group) {
+                OutputFilter::Group(self.integer("numéro de groupe")?)
+            } else {
+                OutputFilter::On
+            };
+            return Ok(Some(Filter::Output(filter)));
+        }
+        if self.eat(Keyword::IfProg) {
+            let filter = if self.eat(Keyword::Preset) {
+                let (family, number) = self.preset_ref()?;
+                ProgFilter::Preset(family, number)
+            } else if self.eat(Keyword::Attribute) {
+                ProgFilter::Attribute(self.text().ok_or_else(|| SyntaxError("nom d'attribut entre guillemets attendu : Attribute \"Pan\"".into()))?)
+            } else if self.eat(Keyword::Group) {
+                ProgFilter::Group(self.integer("numéro de groupe")?)
+            } else {
+                ProgFilter::Any
+            };
+            return Ok(Some(Filter::Prog(filter)));
+        }
+        Ok(None)
     }
 
     fn object(&mut self) -> Result<Object, SyntaxError> {
@@ -1382,6 +1472,13 @@ impl Parser {
             }
             _ => {
                 let selection = self.selection()?;
+                if matches!(self.peek(), Some(Token::Keyword(Keyword::IfOutput | Keyword::IfProg))) {
+                    let mut filters = Vec::new();
+                    while let Some(filter) = self.filter()? {
+                        filters.push(filter);
+                    }
+                    return self.end(Command::Filter { selection, filters });
+                }
                 if self.eat(Keyword::Release) {
                     return self.end(Command::Release(selection));
                 }
@@ -1424,6 +1521,24 @@ impl Parser {
                     let cue = self.cue_number()?;
                     let tracking = self.eat(Keyword::Tracking);
                     return self.end(Command::LoadCue { selection, executor, cue, tracking });
+                }
+                // `At Preset 4.1` et `At Fixture 7` : valeurs prises ailleurs.
+                if self.peek() == Some(&Token::Keyword(Keyword::At))
+                    && matches!(self.tokens.get(self.position + 1), Some(Token::Keyword(Keyword::Preset | Keyword::Fixture)))
+                {
+                    self.position += 1;
+                    if self.eat(Keyword::Preset) {
+                        if attribute.is_some() {
+                            return Err(SyntaxError("At Preset : le preset dit déjà quels attributs il donne".into()));
+                        }
+                        let (family, number) = self.preset_ref()?;
+                        let (fade, delay) = self.times()?;
+                        return self.end(Command::AtPreset { selection, family, number, fade, delay });
+                    }
+                    self.eat(Keyword::Fixture);
+                    let source = self.target()?;
+                    let (fade, delay) = self.times()?;
+                    return self.end(Command::AtFixture { selection, attribute, source, fade, delay });
                 }
                 let value = if self.eat(Keyword::At) { Some(self.value()?) } else { None };
                 let (fade, delay) = self.times()?;
@@ -1627,6 +1742,25 @@ mod tests {
         assert_eq!(parse("Store Group 3 Merge"), Ok(Command::Merge { object: Object::Group(3), only_existing: false }));
         assert_eq!(parse("Update Group 3"), Ok(Command::Merge { object: Object::Group(3), only_existing: false }));
         assert!(parse("Store Cue 3 Merge").is_err());
+        assert_eq!(parse("IfOutput"), Ok(Command::Filter { selection: None, filters: vec![Filter::Output(OutputFilter::On)] }));
+        assert_eq!(
+            parse("ifo at 50 thru 75 ifp attribute \"Pan\""),
+            Ok(Command::Filter {
+                selection: None,
+                filters: vec![
+                    Filter::Output(OutputFilter::Level { from: 50.0, to: 75.0 }),
+                    Filter::Prog(ProgFilter::Attribute("Pan".into()))
+                ]
+            })
+        );
+        assert!(matches!(parse("Group 3 IfOutput Preset 4.1"), Ok(Command::Filter { selection: Some(_), .. })));
+        assert!(matches!(parse("IfOutput Executor 2.3"), Ok(Command::Filter { selection: None, .. })));
+        assert!(matches!(
+            parse("Fixture 1 Thru 4 At Preset 4.1 Fade 3"),
+            Ok(Command::AtPreset { selection: Some(_), family: FeatureGroup::Color, number: 1, fade: Some(_), delay: None })
+        ));
+        assert!(matches!(parse("At Fixture 7"), Ok(Command::AtFixture { selection: None, attribute: None, .. })));
+        assert!(matches!(parse("Fixture 2 Attribute \"Pan\" At Fixture 7"), Ok(Command::AtFixture { attribute: Some(_), .. })));
         assert_eq!(parse("up cue 5"), Ok(Command::Update { executor: None, cue: Some(cue("5")) }));
         assert_eq!(parse("Update Executor 4 Cue 2"), Ok(Command::Update { executor: Some(here(4)), cue: Some(cue("2")) }));
         assert_eq!(parse("off all"), Ok(Command::OffAll));

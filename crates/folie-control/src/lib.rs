@@ -14,6 +14,8 @@ pub mod cue_edit;
 pub mod cues;
 pub mod dmx;
 pub mod effects;
+pub mod at_source;
+pub mod filters;
 pub mod gels;
 pub mod highlight;
 pub mod macros;
@@ -867,6 +869,11 @@ impl Console {
             }
             Command::Store { object: Object::Cue(number), name, fade } => self.store_cue(number, fade, name),
             Command::Merge { object, only_existing } => self.merge(object, only_existing),
+            Command::Filter { selection, filters } => self.filter_selection(selection, &filters),
+            Command::AtPreset { selection, family, number, fade, delay } => self.at_preset(selection, family, number, fade, delay),
+            Command::AtFixture { selection, attribute, source, fade, delay } => {
+                self.at_fixture(selection, attribute.as_deref(), source, fade, delay)
+            }
             Command::Store { object: Object::Macro(number), name, .. } => Ok(self.store_macro(number, name)),
             Command::Label { object: Object::Macro(number), name } => self.label_macro(number, name),
             Command::Delete(Object::Macro(number)) => self.delete_macro(number),
@@ -1045,6 +1052,11 @@ impl Console {
     /// paramètres de la valeur tapée sur la ligne (`None` dedans : le dimmer) ; sans, tous
     /// ceux de la sélection.
     fn set_times(&mut self, only: Option<Option<&str>>, fade: Option<Time>, delay: Option<Time>) -> Result<String, CommandError> {
+        self.set_times_where(|p| only.is_none_or(|name| is_named(p, name)), fade, delay)
+    }
+
+    /// `Fade` et `Delay` sur les paramètres de la sélection qui passent `keep`.
+    fn set_times_where(&mut self, keep: impl Fn(&Parameter) -> bool, fade: Option<Time>, delay: Option<Time>) -> Result<String, CommandError> {
         if self.selection.is_empty() {
             return invalid("aucune sélection pour ces temps");
         }
@@ -1056,7 +1068,7 @@ impl Console {
                 .patch
                 .parameters_of(target)
                 .into_iter()
-                .filter(|(_, p)| only.is_none_or(|name| is_named(p, name)))
+                .filter(|(_, p)| keep(p))
                 .map(|(i, _)| i)
                 .collect();
             touched += usize::from(!parameters.is_empty());

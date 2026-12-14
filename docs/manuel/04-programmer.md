@@ -24,6 +24,25 @@ cours, et les flèches haut et bas rappellent les commandes déjà tapées.
 L'ordre dans lequel on sélectionne est gardé : il sert notamment à étaler les effets
 d'une fixture à l'autre.
 
+### Filtrer : IfOutput et IfProg
+
+Pour retrouver des fixtures d'après ce qu'elles font :
+
+| Commande | Garde les fixtures… |
+|---|---|
+| `IfOutput` | allumées (intensité qui sort au-dessus de 0) |
+| `IfOutput At 50 Thru 75` | dont l'intensité qui sort est dans cette plage |
+| `IfOutput Preset 4.1` | qui sortent ce preset, d'où qu'il vienne |
+| `IfOutput Executor 3` | qui prennent au moins une valeur de l'executor 3 |
+| `IfOutput Cue 5` | que change la cue 5, si elle est en cours sur l'executor sélectionné |
+| `IfProg` | qui ont des valeurs dans le programmer |
+| `IfProg Preset 4.1`, `IfProg Attribute "Pan"` | qui ont ce preset, ou ce paramètre, dans le programmer |
+
+Seul, le filtre cherche dans tout le patch ; après une sélection, il ne garde que les
+siennes : `Group 3 IfOutput` donne les fixtures allumées du groupe 3. Les filtres
+s'enchaînent (`Group 3 IfOutput Executor 2 IfProg`) et s'abrègent : `ifo`, `ifp`. Si
+rien ne passe, la sélection ne change pas.
+
 ## Le Programmer
 
 Dès qu'une sélection existe, la fenêtre principale montre le **Programmer** : le titre
@@ -69,6 +88,14 @@ La couleur du nom dit d'où vient la valeur :
 | `Fixture 1 Thru 6 At 0 Thru 100` | en éventail sur la sélection |
 | `Attribute "Pan" At 0 Thru 100 Thru 0` | éventail aller-retour |
 | `Preset 4.1` | applique un preset |
+| `At Preset 4.1 Fade 3` | le preset, avec un fondu (et `Delay`) |
+| `Fixture 1 Thru 4 At Fixture 7` | les valeurs de la fixture 7 |
+| `Attribute "Pan" At Fixture 7` | seulement son pan |
+
+**At Fixture** recopie ce que tient la fixture 7 (son programmer, sinon ce qu'elle sort).
+Chaque paramètre prend celui de même nom, à défaut celui du même attribut : une lyre et
+un wash d'une autre marque partagent ainsi leur couleur ou leur position. Une valeur qui
+venait d'un preset reste liée à ce preset.
 
 **L'éventail** étale les valeurs d'un bout à l'autre de la
 sélection, dans l'ordre où on l'a faite : un dégradé de dimmer, des lyres qui s'ouvrent en
