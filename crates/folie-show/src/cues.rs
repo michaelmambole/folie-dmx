@@ -572,6 +572,8 @@ pub struct Sequence {
     /// Temps suivi par les cues qui ont un temps TC : le son de ce numéro (sa position de
     /// lecture), ou à défaut le timecode MIDI reçu.
     pub follows_sound: Option<u32>,
+    /// Ou la position de projection du clip vidéo de ce numéro (prioritaire sur le son).
+    pub follows_video: Option<u32>,
 }
 
 #[cfg(test)]

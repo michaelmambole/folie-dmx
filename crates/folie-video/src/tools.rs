@@ -3,7 +3,8 @@
 //! Folie lance FFmpeg comme un programme à part : il lit presque tous les formats et sait
 //! utiliser le décodage matériel. On le cherche, dans l'ordre :
 //! - dans le dossier donné par `FOLIE_FFMPEG_DIR` ;
-//! - à côté de l'exécutable de Folie (Windows, Linux), ou dans `Resources` de l'app (Mac) ;
+//! - à côté de l'exécutable de Folie (app Mac : `Contents/MacOS`), ou dans son sous-dossier
+//!   `ffmpeg` (zip Windows) ;
 //! - dans le `PATH`, puis dans les dossiers d'Homebrew et de `/usr/local/bin` (une app
 //!   lancée depuis le Finder n'a pas le `PATH` du Terminal).
 
@@ -40,6 +41,8 @@ fn candidates() -> Vec<PathBuf> {
         && let Some(dir) = exe.parent()
     {
         dirs.push(dir.to_path_buf());
+        // Zip Windows : ffmpeg.exe et ffprobe.exe rangés dans un sous-dossier.
+        dirs.push(dir.join("ffmpeg"));
         // App Mac : Contents/MacOS/folie-dmx -> Contents/Resources.
         dirs.push(dir.join("../Resources"));
     }

@@ -1419,27 +1419,38 @@ pub fn cues_window(ui: &mut egui::Ui, console: &mut Console, snapshot: &Snapshot
                 Some((_, sequence)) => {
                     ui.label(RichText::new(&sequence.name).family(theme::medium()).size(15.0));
                     let count = sequence.cues.len();
-                    let follows = sequence.follows_sound;
+                    let follows = folie_control::timecode::TimeSource::of(sequence);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.checkbox(&mut console.cue_only, "Cue only").on_hover_text(
                             "Coché : Store Cue et Update ne changent pas les cues suivantes (elles gardent ce qu'elles voyaient)",
                         );
                         let text = format!("{count} cue{}", if count > 1 { "s" } else { "" });
                         ui.label(RichText::new(text).size(12.0).color(theme::MUTED));
-                        // Temps suivi par les cues à temps TC : timecode MIDI ou lecture d'un son.
-                        let sound_label = |n: u32| match console.show.sounds.get(&n) {
-                            Some(s) if !s.name.is_empty() => format!("son {n} « {} »", s.name),
-                            _ => format!("son {n}"),
+                        // Temps suivi par les cues à temps TC : timecode MIDI, lecture d'un son
+                        // ou projection d'un clip.
+                        use folie_control::timecode::TimeSource;
+                        let label_of = |source: TimeSource| match source {
+                            TimeSource::Mtc => "timecode MIDI".to_string(),
+                            TimeSource::Sound(n) => match console.show.sounds.get(&n) {
+                                Some(s) if !s.name.is_empty() => format!("son {n} « {} »", s.name),
+                                _ => format!("son {n}"),
+                            },
+                            TimeSource::Video(n) => match console.show.videos.get(&n) {
+                                Some(v) if !v.name.is_empty() => format!("clip {n} « {} »", v.name),
+                                _ => format!("clip {n}"),
+                            },
                         };
-                        let current = follows.map_or_else(|| "timecode MIDI".to_string(), sound_label);
                         let mut chosen = follows;
                         let combo = egui::ComboBox::from_id_salt("sequence_follows")
                             .width(170.0)
-                            .selected_text(current)
+                            .selected_text(label_of(follows))
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut chosen, None, "timecode MIDI");
+                                ui.selectable_value(&mut chosen, TimeSource::Mtc, label_of(TimeSource::Mtc));
                                 for n in console.show.sounds.keys() {
-                                    ui.selectable_value(&mut chosen, Some(*n), sound_label(*n));
+                                    ui.selectable_value(&mut chosen, TimeSource::Sound(*n), label_of(TimeSource::Sound(*n)));
+                                }
+                                for n in console.show.videos.keys() {
+                                    ui.selectable_value(&mut chosen, TimeSource::Video(*n), label_of(TimeSource::Video(*n)));
                                 }
                             })
                             .response;

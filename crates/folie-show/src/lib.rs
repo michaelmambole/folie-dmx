@@ -334,6 +334,9 @@ struct SequenceEntry {
     /// Son dont la lecture fait partir les cues au temps TC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     follows_sound: Option<u32>,
+    /// Clip vidéo dont la projection fait partir les cues au temps TC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    follows_video: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -645,6 +648,7 @@ pub fn to_json(show: &Show) -> String {
             number: *number,
             name: sequence.name.clone(),
             follows_sound: sequence.follows_sound,
+            follows_video: sequence.follows_video,
             cues: sequence
                 .cues
                 .iter()
@@ -882,7 +886,7 @@ pub fn from_json(json: &str, library: &Library) -> Result<Loaded, ShowError> {
             }
             cues.insert(number, cue);
         }
-        sequences.insert(entry.number, Sequence { name: entry.name, cues, follows_sound: entry.follows_sound });
+        sequences.insert(entry.number, Sequence { name: entry.name, cues, follows_sound: entry.follows_sound, follows_video: entry.follows_video });
     }
     let mut executors = BTreeMap::new();
     for (executor, raw) in file.executors {
@@ -1214,7 +1218,7 @@ mod tests {
         follow.trigger = CueTrigger::Follow;
         cues.insert("1.5".parse().unwrap(), black);
         cues.insert(CueNumber::whole(2), follow);
-        let sequences = BTreeMap::from([(1, Sequence { name: "Spectacle".into(), cues, follows_sound: Some(2) })]);
+        let sequences = BTreeMap::from([(1, Sequence { name: "Spectacle".into(), cues, follows_sound: Some(2), follows_video: None })]);
         let executors = BTreeMap::from([
             (1, Executor::new(1)),
             (11, Executor { sequence: 1, mode: ExecutorMode::Flash, options: ExecutorOptions::default() }),

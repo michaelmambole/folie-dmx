@@ -19,11 +19,26 @@ pub enum TimeSource {
     Mtc,
     /// Position de lecture d'un son du show.
     Sound(u32),
+    /// Position de projection d'un clip vidéo du show.
+    Video(u32),
 }
 
 impl TimeSource {
     pub fn of(sequence: &folie_show::Sequence) -> Self {
-        sequence.follows_sound.map_or(Self::Mtc, Self::Sound)
+        match (sequence.follows_video, sequence.follows_sound) {
+            (Some(n), _) => Self::Video(n),
+            (None, Some(n)) => Self::Sound(n),
+            (None, None) => Self::Mtc,
+        }
+    }
+
+    /// Nom lisible : « Timecode », « Son 3 », « Clip 2 ».
+    pub fn label(self) -> String {
+        match self {
+            Self::Mtc => "Timecode".into(),
+            Self::Sound(n) => format!("Son {n}"),
+            Self::Video(n) => format!("Clip {n}"),
+        }
     }
 }
 
@@ -39,14 +54,19 @@ impl Console {
         }))
     }
 
-    /// La séquence sélectionnée suit un son (`None` : le timecode MIDI).
-    pub fn set_sequence_follows(&mut self, sound: Option<u32>) -> Result<Outcome, CommandError> {
+    /// Temps suivi par la séquence sélectionnée : timecode MIDI, son ou clip.
+    pub fn set_sequence_follows(&mut self, source: TimeSource) -> Result<Outcome, CommandError> {
         let sequence = self.selected_sequence_mut()?;
-        sequence.follows_sound = sound;
+        (sequence.follows_sound, sequence.follows_video) = match source {
+            TimeSource::Mtc => (None, None),
+            TimeSource::Sound(n) => (Some(n), None),
+            TimeSource::Video(n) => (None, Some(n)),
+        };
         let name = sequence.name.clone();
-        Ok(Outcome::changed(match sound {
-            Some(n) => format!("{name} suit la lecture du son {n}"),
-            None => format!("{name} suit le timecode MIDI"),
+        Ok(Outcome::changed(match source {
+            TimeSource::Mtc => format!("{name} suit le timecode MIDI"),
+            TimeSource::Sound(n) => format!("{name} suit la lecture du son {n}"),
+            TimeSource::Video(n) => format!("{name} suit la projection du clip {n}"),
         }))
     }
 
@@ -101,10 +121,7 @@ impl Console {
                 continue;
             }
             self.engine.send(EngineCommand::Goto { executor, cue: index });
-            let from = match source {
-                TimeSource::Mtc => "Timecode".to_string(),
-                TimeSource::Sound(n) => format!("Son {n}"),
-            };
+            let from = source.label();
             outcomes.push(Outcome::info(format!(
                 "{from} {} : cue {number} (executor {})",
                 format_timecode(now),
@@ -179,7 +196,7 @@ mod tests {
         }
         run(&mut c, "ClearAll");
         c.set_cue_timecode("2".parse().unwrap(), Some(3.0)).unwrap();
-        c.set_sequence_follows(Some(4)).unwrap();
+        c.set_sequence_follows(TimeSource::Sound(4)).unwrap();
         assert!(c.timecode_tick(5.0).is_empty(), "le MTC ne la concerne plus");
         assert!(c.time_tick(TimeSource::Sound(3), 5.0).is_empty(), "un autre son non plus");
         assert!(c.time_tick(TimeSource::Sound(4), 2.9).is_empty());
@@ -189,6 +206,17 @@ mod tests {
         assert_eq!(c.selected_sequence_time(), Some(3.02));
         c.forget_time(TimeSource::Sound(4));
         assert_eq!(c.selected_sequence_time(), None);
+
+        // Ou la projection d'un clip.
+        let message = c.set_sequence_follows(TimeSource::Video(2)).unwrap().message;
+        assert!(message.ends_with("suit la projection du clip 2"), "{message}");
+        assert!(c.time_tick(TimeSource::Sound(4), 10.0).is_empty(), "le son ne la concerne plus");
+        assert!(c.time_tick(TimeSource::Video(2), 1.0).is_empty());
+        let started = c.time_tick(TimeSource::Video(2), 3.1);
+        assert!(started[0].message.starts_with("Clip 2 0:00:03.10 : cue 2"), "{}", started[0].message);
+        c.set_sequence_follows(TimeSource::Mtc).unwrap();
+        let (_, sequence) = c.selected_sequence().unwrap();
+        assert_eq!((sequence.follows_sound, sequence.follows_video), (None, None));
     }
 
     #[test]

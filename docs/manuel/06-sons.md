@@ -142,19 +142,20 @@ l'éteint en 3 secondes.
 
 ### FFmpeg
 
-Folie décode les vidéos avec **FFmpeg**, un programme libre lancé à côté. Sur un
-ordinateur où il manque, la fenêtre Vidéos le signale en rouge ; il s'installe avec
-Homebrew sur Mac (`brew install ffmpeg`) ou le paquet `ffmpeg` sous Linux.
+Folie décode les vidéos avec **FFmpeg**, un programme libre lancé à côté. Il est fourni
+avec l'app Mac et le zip Windows (dossier `ffmpeg`, avec sa licence) ; le paquet Linux
+l'installe comme dépendance. S'il manque, la fenêtre Vidéos le signale en rouge.
 
-## Des cues calées sur un son ou sur un timecode
+## Des cues calées sur un son, un clip ou un timecode
 
 Une séquence peut **suivre** un temps qui défile, et faire partir chaque cue à son heure :
 
 - la **lecture d'un son** : les cues partent quand la lecture en salle passe leur temps ;
+- la **projection d'un clip** : de même, au temps du clip ;
 - un **timecode MIDI** (MTC) reçu d'un séquenceur, d'un logiciel de vidéo ou d'une autre
   régie.
 
-1. Dans la fenêtre Cues, champ **Suit** : choisissez *timecode MIDI* ou un son.
+1. Dans la fenêtre Cues, champ **Suit** : choisissez *timecode MIDI*, un son ou un clip.
 2. Clic droit sur une cue, champ **Timecode** : son temps de départ, en `h:mm:ss.cc`.
    **Maintenant** prend le temps suivi à l'instant : pendant l'écoute du son, on cale
    ainsi une cue à l'oreille.

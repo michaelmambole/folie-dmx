@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use eframe::egui::{self, RichText, ViewportBuilder, ViewportId};
+use folie_control::timecode::TimeSource;
 use folie_show::media::{Marker, Video};
 
 use super::FolieApp;
@@ -24,8 +25,15 @@ impl FolieApp {
         if let Some(problem) = problems.pop() {
             self.command_line.feedback = Some((false, problem));
         }
+        // La projection des clips fait partir les cues des séquences qui les suivent.
         let positions = self.video.player.positions(Instant::now());
+        for number in self.video.last.keys().filter(|n| !positions.contains_key(n)) {
+            self.console.forget_time(TimeSource::Video(*number));
+        }
         for (&number, &position) in &positions {
+            for outcome in self.console.time_tick(TimeSource::Video(number), position) {
+                self.command_line.feedback = Some((true, outcome.message));
+            }
             let previous = self.video.last.get(&number).copied();
             for result in self.console.video_markers_tick(number, previous, position) {
                 if self.command_line.report(result) {
@@ -254,6 +262,10 @@ impl FolieApp {
             if ui.add(remove).on_hover_text(format!("Retire le clip {number} du show")).clicked() {
                 let _ = self.console.execute(&format!("Video {number} Off"));
                 self.console.show.videos.remove(&number);
+                // Les séquences qui suivaient ce clip reviennent au timecode MIDI.
+                for sequence in self.console.show.sequences.values_mut().filter(|s| s.follows_video == Some(number)) {
+                    sequence.follows_video = None;
+                }
                 self.video.selected = None;
                 self.mark_dirty();
             }

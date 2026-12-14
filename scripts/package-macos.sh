@@ -9,6 +9,8 @@
 #   NOTARY_PROFILE   profil `xcrun notarytool store-credentials` ; sans lui, le DMG est signé
 #                    mais pas notarisé (macOS avertira à l'ouverture)
 #   OUT_DIR          où poser le DMG (défaut : dist/ du dépôt)
+#   FFMPEG_DIR       ffmpeg et ffprobe Universal à embarquer (défaut : ceux de
+#                    scripts/build-ffmpeg-macos.sh, construits s'il le faut)
 
 set -euo pipefail
 
@@ -56,6 +58,16 @@ step "Folie-DMX.app $version ($commit)"
 app="$work/Folie-DMX.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$work/folie-dmx" "$work/folie" "$app/Contents/MacOS/"
+# FFmpeg pour la vidéo : à côté de l'exécutable, où Folie le cherche.
+ffmpeg_dir=${FFMPEG_DIR:-"$HOME/Library/Caches/folie/ffmpeg-$(sed -n 's/^version=//p' scripts/build-ffmpeg-macos.sh)-macos"}
+[ -n "${FFMPEG_DIR:-}" ] || scripts/build-ffmpeg-macos.sh
+for tool in ffmpeg ffprobe; do
+    [ -x "$ffmpeg_dir/$tool" ] || fail "$tool introuvable dans $ffmpeg_dir"
+    lipo "$ffmpeg_dir/$tool" -verify_arch arm64 x86_64 || fail "$tool n'est pas Universal"
+    cp "$ffmpeg_dir/$tool" "$app/Contents/MacOS/"
+done
+mkdir -p "$app/Contents/Resources/ffmpeg"
+cp "$ffmpeg_dir"/LICENSE.md "$ffmpeg_dir"/COPYING.* "$ffmpeg_dir"/VERSION "$app/Contents/Resources/ffmpeg/"
 cp "$work/Folie.icns" "$app/Contents/Resources/"
 cp -R library "$app/Contents/Resources/library"
 cp LICENSE "$app/Contents/Resources/"
@@ -95,7 +107,9 @@ plutil -lint "$app/Contents/Info.plist" >/dev/null
 
 # --- Signature : de l'intérieur vers l'extérieur, runtime renforcé (exigé pour la notarisation)
 step "Signature ($identity)"
-codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/MacOS/folie"
+for helper in folie ffmpeg ffprobe; do
+    codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/MacOS/$helper"
+done
 codesign --force --timestamp --options runtime --entitlements "$work/entitlements.plist" \
     --sign "$identity" "$app"
 codesign --verify --strict --deep --verbose=2 "$app"

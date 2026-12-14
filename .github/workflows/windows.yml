@@ -29,6 +29,21 @@ jobs:
           Copy-Item target/release/folie-dmx.exe, target/release/folie.exe, LICENSE, README.md Folie-DMX/
           Copy-Item -Recurse library Folie-DMX/library
 
+      # FFmpeg pour la vidéo (build LGPL de BtbN/FFmpeg-Builds, version 9.1, en DLL partagées :
+      # deux fois plus léger que deux .exe statiques), dans Folie-DMX\ffmpeg où Folie le
+      # cherche. Non signé par nous : ce n'est pas notre code.
+      - name: FFmpeg
+        shell: pwsh
+        run: |
+          $zip = "ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$zip" -OutFile $zip
+          "SHA-256 de $zip : $((Get-FileHash $zip -Algorithm SHA256).Hash)"
+          Expand-Archive $zip -DestinationPath ffmpeg-build
+          $root = (Get-ChildItem ffmpeg-build | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Path Folie-DMX/ffmpeg | Out-Null
+          Copy-Item "$root/bin/ffmpeg.exe", "$root/bin/ffprobe.exe", "$root/bin/*.dll", "$root/LICENSE.txt" Folie-DMX/ffmpeg/
+          & Folie-DMX/ffmpeg/ffprobe.exe -hide_banner -version | Select-Object -First 1 | Tee-Object Folie-DMX/ffmpeg/VERSION
+
       - uses: actions/upload-artifact@v4
         with:
           name: Folie-DMX-windows-NON-SIGNE

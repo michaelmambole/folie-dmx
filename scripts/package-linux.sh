@@ -108,7 +108,7 @@ Version: $version
 Architecture: $deb_arch
 Maintainer: Michaël Mambole
 Installed-Size: $installed_size
-Depends: $depends
+Depends: $depends, ffmpeg
 Recommends: xdg-utils
 Section: misc
 Priority: optional

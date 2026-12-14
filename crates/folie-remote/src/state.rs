@@ -268,9 +268,10 @@ fn executor_view(console: &Console, id: u32, fader: bool, status: Option<&Execut
     }
     view.color = x.options.color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
     if sequence.cues.values().any(|c| c.timecode.is_some()) {
-        view.follows = match sequence.follows_sound {
-            Some(n) => format!("son {n}"),
-            None => "TC".into(),
+        view.follows = match (sequence.follows_video, sequence.follows_sound) {
+            (Some(n), _) => format!("clip {n}"),
+            (None, Some(n)) => format!("son {n}"),
+            (None, None) => "TC".into(),
         };
     }
     view.value = if x.options.fader == folie_show::FaderFunction::Speed {
