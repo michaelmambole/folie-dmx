@@ -238,6 +238,29 @@ commande « Au départ ». Elle perd son temps TC, qui ne vaudrait plus à sa no
 Ses effets la suivent tels qu'ils sont écrits. À la souris : clic droit sur une cue dans la
 fenêtre Cues, « Copier vers » ou « Déplacer vers ». `Oops` annule.
 
+## Copier et déplacer groupes, presets, macros, executors
+
+| Commande | Effet |
+|---|---|
+| `Copy Group 3 At 7` | le groupe 7 reçoit une copie du 3 ; de même `Copy Macro 2 At 9` |
+| `Copy Preset 4.1 At 5` | copie dans la même famille (`At 4.5` aussi) |
+| `Move Preset 4.1 At 5` | le preset 4.1 devient le 4.5 |
+| `Copy Executor 3 At 6` | copie l'executor et sa séquence vers la place 6 |
+| `Move Executor 3 At 2.5` | l'executor 3 va en place 5 de la page 2 |
+
+Copy demande une case libre. Move vers une case prise échange les deux.
+
+Déplacer garde les liens : les cues et les effets qui jouent un preset suivent son nouveau
+numéro, les executors qui lancent une macro la suivent, un executor emporte sa séquence,
+ses options, sa macro et ses réactions au son. Une copie d'executor reçoit sa propre
+séquence : on les modifie ensuite séparément. Un executor qui joue ne change pas de place
+(Off d'abord). Les lignes de texte (macros, commandes « Au départ ») ne sont pas réécrites.
+
+À la souris : glisser une case sur une autre la déplace, Option-glisser (Alt sous Windows
+et Linux) la copie. Pour un executor, on glisse son numéro sur une autre carte. Le clic
+droit propose aussi « Vers la case » ou « Vers l'executor », avec Copier et Déplacer.
+`Oops` annule.
+
 ## Retoucher une cue
 
 On charge la cue dans le programmer, on la modifie, puis `Update` la réécrit. En blind, on prépare ainsi la cue suivante sans que la scène bouge.

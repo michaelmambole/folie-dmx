@@ -3282,6 +3282,122 @@ mod tests {
         assert!(app.file.dirty);
     }
 
+    /// Glisser une case la déplace (ou l'échange), Option-glisser la copie ; le menu d'une
+    /// case et celui d'un executor font de même avec un numéro.
+    #[test]
+    fn copy_and_move_pool_cells_and_executors() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        let window = |kind, x: f32, y: f32, w: f32, h: f32| WindowState {
+            kind,
+            placement: Placement::at_size(egui::pos2(x, y), egui::vec2(w, h)),
+            preset_family: None,
+        };
+        workspace.windows.push(window(WindowKind::Groups, 1560.0, 40.0, 760.0, 330.0));
+        workspace.windows.push(window(WindowKind::Macros, 1560.0, 420.0, 760.0, 330.0));
+        workspace.windows.push(window(WindowKind::Executors, 40.0, 900.0, 1500.0, 700.0));
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2400.0, 1700.0));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 2);
+        // Le Patch fermé : il ne cache plus rien.
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num1);
+        harness.run_steps(2);
+        command(&mut harness, "Fixture 1");
+        command(&mut harness, r#"Store Group 1 "Jardin""#);
+        command(&mut harness, "ClearAll");
+        command(&mut harness, "Fixture 2");
+        command(&mut harness, r#"Store Group 2 "Cour""#);
+        command(&mut harness, "ClearAll");
+        command(&mut harness, r#"Store Macro 1 "Ballet""#);
+        command(&mut harness, "Fixture 1 At 100");
+        command(&mut harness, r#"Store Executor 3"#);
+        command(&mut harness, "ClearAll");
+        settle(&mut harness);
+
+        let drag = |h: &mut Harness<'_, FolieApp>, from: egui::Pos2, to: egui::Pos2, modifiers: egui::Modifiers| {
+            let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+            h.hover_at(from);
+            h.run_steps(1);
+            h.event_modifiers(button(from, true), modifiers);
+            h.run_steps(1);
+            for step in 1..=6 {
+                h.event_modifiers(egui::Event::PointerMoved(from.lerp(to, step as f32 / 6.0)), modifiers);
+                h.run_steps(1);
+            }
+            h.event_modifiers(button(to, false), modifiers);
+            h.run_steps(2);
+        };
+        let groups = |h: &Harness<'_, FolieApp>| -> Vec<(u32, String)> {
+            h.state().console.show.groups.iter().map(|(n, g)| (*n, g.name.clone())).collect()
+        };
+
+        // Glisser « Jardin » sur « Cour » : les deux s'échangent.
+        let (jardin, cour) = (harness.get_by_label("1\nJardin").rect().center(), harness.get_by_label("2\nCour").rect().center());
+        drag(&mut harness, jardin, cour, egui::Modifiers::NONE);
+        assert_eq!(groups(&harness), [(1, "Cour".into()), (2, "Jardin".into())]);
+        // Option-glisser vers une case libre (la 4, à droite de la 2) : une copie.
+        let step = cour.x - jardin.x;
+        let free = cour + egui::vec2(2.0 * step, 0.0);
+        drag(&mut harness, cour, free, egui::Modifiers::ALT);
+        assert_eq!(groups(&harness), [(1, "Cour".into()), (2, "Jardin".into()), (4, "Jardin".into())]);
+
+        // Menu d'une macro : « Vers la case ».
+        harness.get_by_label("1\nBallet").click_secondary();
+        harness.run_steps(2);
+        let field = harness.get_by_role_and_label(Role::TextInput, "Vers la case");
+        field.focus();
+        field.type_text("5");
+        harness.run_steps(2);
+        if let Some(dir) = std::env::var_os("FOLIE_UI_CAPTURE") {
+            let path = std::path::Path::new(&dir).join("case-copier-vers.png");
+            harness.render().expect("rendu").save(&path).expect("écriture de l'image");
+        }
+        harness.get_by_label("Déplacer").click();
+        settle(&mut harness);
+        assert_eq!(harness.state().console.show.macros.keys().copied().collect::<Vec<_>>(), [5]);
+
+        // Executor 3 glissé par son numéro sur la place 6.
+        let sequence = harness.state().console.show.executors[&3].sequence;
+        harness.state_mut().console.rename_executor(3, "Face".into()).unwrap();
+        command(&mut harness, "Fixture 2 At 100");
+        command(&mut harness, "Store Executor 4");
+        command(&mut harness, "ClearAll");
+        harness.state_mut().console.rename_executor(4, "Contre".into()).unwrap();
+        settle(&mut harness);
+        // Le numéro est juste à gauche du nom ; les cartes sont à intervalles réguliers.
+        // Le nom est aussi dans l'en-tête de la fenêtre (executor sélectionné) : celui de la carte est plus bas.
+        let on_card = |h: &Harness<'_, FolieApp>, label: &str| {
+            h.get_all_by_label(label).map(|n| n.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap()
+        };
+        let name = on_card(&harness, "Face");
+        let from = egui::pos2(name.left() - 16.0, name.center().y);
+        // Écart entre deux cartes : du nom de l'executor 3 à celui du 4.
+        let spacing = on_card(&harness, "Contre").left() - name.left();
+        let to = from + egui::vec2(3.0 * spacing, 80.0);
+        drag(&mut harness, from, to, egui::Modifiers::NONE);
+        let executors = &harness.state().console.show.executors;
+        assert!(!executors.contains_key(&3));
+        assert_eq!(executors[&6].sequence, sequence);
+        harness.get_by_label("Executor 3 déplacé en 6");
+
+        // Menu de l'executor : copie vers la place 8, avec sa propre séquence.
+        let six = egui::pos2(to.x, from.y);
+        harness.hover_at(six);
+        harness.run_steps(1);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos: six, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        harness.run_steps(2);
+        let field = harness.get_by_role_and_label(Role::TextInput, "Vers l'executor");
+        field.focus();
+        field.type_text("8");
+        harness.run_steps(2);
+        harness.get_by_label("Copier").click();
+        settle(&mut harness);
+        let executors = &harness.state().console.show.executors;
+        assert!(executors.contains_key(&8));
+        assert_ne!(executors[&8].sequence, executors[&6].sequence);
+    }
+
     /// Clic droit sur une cue : « Vers la cue », Copier puis Déplacer ; la cue suivante
     /// garde son aspect.
     #[test]

@@ -19,6 +19,7 @@
 //! Cue 3 Follow   Cue 3 Wait 2   Cue 3 Go
 //! GrandMaster At 80   GrandMaster At + 10
 //! Copy Cue 3 At 5   Move Cue 3 At 2.5   Copy Cue 3 At 5 Tracking
+//! Copy Group 3 At 7   Move Preset 4.1 At 5   Copy Macro 2 At 9   Move Executor 3 At 2.5
 //! Oops   Highlight   Highlight Off   Next   Previous   All
 //! Pause   Pause Executor 3   Fixture 5 Park   Unpark   Unpark All   Speed 2 At 96
 //! Fixture 1 Thru 6 At 100 Delay 0 Thru 1   At 50 Fade 3   ProgTime   ProgTime 2   ProgTime Off
@@ -409,6 +410,15 @@ pub enum Object {
     Macro(u32),
 }
 
+/// Une case que Copy et Move savent copier ou déplacer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    Group(u32),
+    Preset(FeatureGroup, u32),
+    Macro(u32),
+    Executor(ExecutorRef),
+}
+
 /// Executor désigné en ligne de commande : `3` (page courante) ou `2.3` (page 2, place 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExecutorRef {
@@ -508,6 +518,11 @@ pub enum Command {
     CopyCue { from: CueNumber, to: CueNumber, tracking: bool },
     /// `Move Cue 3 At 2.5`.
     MoveCue { from: CueNumber, to: CueNumber, tracking: bool },
+    /// `Copy Group 3 At 7`, `Copy Preset 4.1 At 4.5`, `Copy Macro 2 At 9`,
+    /// `Copy Executor 3 At 2.5` : la case d'arrivée doit être libre.
+    Copy { from: Slot, to: Slot },
+    /// `Move Group 3 At 7` : si la case d'arrivée est prise, les deux s'échangent.
+    Move { from: Slot, to: Slot },
     /// `Pause` : fige l'executor (fondus, attentes, chenillard, effets), ou le relance.
     Pause(Option<ExecutorRef>),
     /// `Fixture 5 Park` ou `Park Fixture 5` : la sélection reste à sa valeur de sortie.
@@ -805,6 +820,59 @@ impl Parser {
             .ok()
             .filter(|s| (0.0..=3600.0).contains(s))
             .ok_or_else(|| SyntaxError(format!("durée invalide : {text} (0 à 3600 s)")))
+    }
+
+    /// `Group 3`, `Preset 4.1`, `Macro 2`, `Executor 2.5` ; `None` si aucun de ces mots.
+    fn slot_ref(&mut self) -> Option<Result<Slot, SyntaxError>> {
+        let slot = if self.eat(Keyword::Group) {
+            self.integer("numéro de groupe").map(Slot::Group)
+        } else if self.eat(Keyword::Preset) {
+            self.preset_ref().map(|(family, number)| Slot::Preset(family, number))
+        } else if self.eat(Keyword::Macro) {
+            self.integer("numéro de macro").map(Slot::Macro)
+        } else if self.eat(Keyword::Executor) {
+            self.executor_ref().map(Slot::Executor)
+        } else {
+            return None;
+        };
+        Some(slot)
+    }
+
+    /// Arrivée d'un Copy ou d'un Move : même sorte que le départ, le mot peut être omis ;
+    /// pour un preset, un numéro seul reste dans la famille (`Move Preset 4.1 At 5`).
+    fn slot_destination(&mut self, from: Slot) -> Result<Slot, SyntaxError> {
+        let to = match from {
+            Slot::Group(_) => {
+                self.eat(Keyword::Group);
+                Slot::Group(self.integer("numéro de groupe")?)
+            }
+            Slot::Macro(_) => {
+                self.eat(Keyword::Macro);
+                Slot::Macro(self.integer("numéro de macro")?)
+            }
+            Slot::Executor(_) => {
+                self.eat(Keyword::Executor);
+                Slot::Executor(self.executor_ref()?)
+            }
+            Slot::Preset(family, _) => {
+                self.eat(Keyword::Preset);
+                match self.peek() {
+                    Some(Token::Number(text)) if !text.contains('.') => Slot::Preset(family, self.integer("numéro de preset")?),
+                    _ => {
+                        let (to_family, number) = self.preset_ref()?;
+                        if to_family != family {
+                            return Err(SyntaxError(format!(
+                                "un preset reste dans sa famille : {} vers {}",
+                                family.preset_number(),
+                                to_family.preset_number()
+                            )));
+                        }
+                        Slot::Preset(family, number)
+                    }
+                }
+            }
+        };
+        Ok(to)
     }
 
     fn object(&mut self) -> Result<Object, SyntaxError> {
@@ -1195,9 +1263,14 @@ impl Parser {
             Some(Token::Keyword(k @ (Keyword::Copy | Keyword::Move))) => {
                 let k = *k;
                 self.position += 1;
-                let usage = || SyntaxError(format!("{} Cue <numéro> At <numéro> attendu", k.name()));
+                let usage = || SyntaxError(format!("{} Cue, Group, Preset, Macro ou Executor <numéro> At <numéro> attendu", k.name()));
                 if !self.eat(Keyword::Cue) {
-                    return Err(usage());
+                    let from = self.slot_ref().ok_or_else(usage)??;
+                    if !self.eat(Keyword::At) {
+                        return Err(usage());
+                    }
+                    let to = self.slot_destination(from)?;
+                    return Ok(if k == Keyword::Copy { Command::Copy { from, to } } else { Command::Move { from, to } });
                 }
                 let from = self.cue_number()?;
                 if !self.eat(Keyword::At) {

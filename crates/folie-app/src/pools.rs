@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, Color32, FontId, RichText, Stroke};
-use folie_control::command::Object;
+use folie_control::command::{Object, Slot};
 use folie_control::{CommandError, Console, Outcome, SelectMode};
 use folie_engine::Snapshot;
 use folie_fixture::{FeatureGroup, FixtureId};
@@ -170,6 +170,8 @@ impl PoolsView {
             }
             CellAction::Rename(number, name) => console.label(Object::Group(number), name),
             CellAction::Delete(number) => console.delete(Object::Group(number)),
+            CellAction::Copy(a, b) => console.copy_slot(Slot::Group(a), Slot::Group(b)),
+            CellAction::Move(a, b) => console.move_slot(Slot::Group(a), Slot::Group(b)),
             CellAction::Edit(_) => return None,
         })
     }
@@ -252,6 +254,8 @@ impl PoolsView {
             }
             CellAction::Rename(number, name) => console.label(Object::Preset(current, number), name),
             CellAction::Delete(number) => console.delete(Object::Preset(current, number)),
+            CellAction::Copy(a, b) => console.copy_slot(Slot::Preset(current, a), Slot::Preset(current, b)),
+            CellAction::Move(a, b) => console.move_slot(Slot::Preset(current, a), Slot::Preset(current, b)),
             CellAction::Edit(_) => return None,
         })
     }
@@ -264,7 +268,7 @@ impl PoolsView {
             let hint = if *store_armed {
                 "Choisissez la case de la nouvelle macro"
             } else {
-                "Clic : lancer (ou arrêter) · clic droit : modifier, renommer, supprimer"
+                "Clic : lancer (ou arrêter) · glisser : déplacer · clic droit : modifier, renommer"
             };
             ui.label(RichText::new(hint).size(12.0).color(theme::MUTED));
         });
@@ -310,6 +314,8 @@ impl PoolsView {
                 CellAction::Click(number) => console.run_macro(number),
                 CellAction::Rename(number, name) => console.label_macro(number, name),
                 CellAction::Delete(number) => console.delete_macro(number),
+                CellAction::Copy(a, b) => console.copy_slot(Slot::Macro(a), Slot::Macro(b)),
+                CellAction::Move(a, b) => console.move_slot(Slot::Macro(a), Slot::Macro(b)),
                 CellAction::Edit(number) => {
                     let lines = console.show.macros.get(&number).map(|m| m.lines.join("\n")).unwrap_or_default();
                     self.editing = Some((number, lines));
@@ -408,6 +414,17 @@ enum CellAction {
     Delete(u32),
     /// Modifier le contenu (les lignes d'une macro).
     Edit(u32),
+    /// Copier la case dans une autre (libre).
+    Copy(u32, u32),
+    /// Déplacer la case ; si l'autre est prise, les deux s'échangent.
+    Move(u32, u32),
+}
+
+/// Case qu'on glisse : de quel pool, et son numéro.
+#[derive(Clone, Copy)]
+struct CellDrag {
+    pool: egui::Id,
+    number: u32,
 }
 
 /// Menu du clic droit d'une case occupée : renommer, supprimer.
@@ -427,6 +444,24 @@ fn cell_menu(ui: &mut egui::Ui, id: egui::Id, number: u32, name: &str, editable:
             action = Some(CellAction::Rename(number, text.trim().to_string()));
         }
     });
+    let to_id = id.with("to");
+    let mut to = ui.data_mut(|d| d.get_temp::<String>(to_id)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        let label = ui.label("Vers la case");
+        let edit = egui::TextEdit::singleline(&mut to).hint_text("7").font(egui::TextStyle::Monospace).desired_width(50.0);
+        ui.add(edit).labelled_by(label.id).on_hover_text("Numéro de la case d'arrivée");
+        let target = to.trim().parse::<u32>().ok().filter(|t| *t > 0 && *t != number);
+        let copy = ui.add_enabled(target.is_some(), egui::Button::new("Copier")).on_hover_text("Dans une case libre");
+        let moved = ui.add_enabled(target.is_some(), egui::Button::new("Déplacer")).on_hover_text("Si la case est prise, les deux s'échangent");
+        if let Some(target) = target {
+            if copy.clicked() {
+                action = Some(CellAction::Copy(number, target));
+            }
+            if moved.clicked() {
+                action = Some(CellAction::Move(number, target));
+            }
+        }
+    });
     ui.separator();
     if editable && ui.button("Modifier les lignes").clicked() {
         action = Some(CellAction::Edit(number));
@@ -435,18 +470,41 @@ fn cell_menu(ui: &mut egui::Ui, id: egui::Id, number: u32, name: &str, editable:
         action = Some(CellAction::Delete(number));
     }
     if action.is_some() {
-        ui.data_mut(|d| d.remove::<String>(id));
+        ui.data_mut(|d| {
+            d.remove::<String>(id);
+            d.remove::<String>(to_id);
+        });
         ui.close();
     } else {
-        ui.data_mut(|d| d.insert_temp(id, text));
+        ui.data_mut(|d| {
+            d.insert_temp(id, text);
+            d.insert_temp(to_id, to);
+        });
     }
     action
+}
+
+/// Étiquette qui suit le pointeur pendant qu'on glisse une case.
+pub fn drag_ghost(ui: &egui::Ui, id: egui::Id, text: &str) {
+    let Some(pointer) = ui.ctx().pointer_interact_pos() else { return };
+    let copy = ui.input(|i| i.modifiers.alt);
+    let text = if copy { format!("+ {text}") } else { text.to_string() };
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, id.with("drag-ghost")));
+    let galley = painter.layout_no_wrap(text, FontId::proportional(13.0), theme::TEXT);
+    let rect = egui::Rect::from_min_size(pointer + egui::vec2(12.0, 8.0), galley.size() + egui::vec2(12.0, 6.0));
+    painter.rect_filled(rect, 5.0, theme::SURFACE_3);
+    painter.rect_stroke(rect, 5.0, Stroke::new(1.0, theme::SELECTION), egui::StrokeKind::Inside);
+    painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, theme::TEXT);
 }
 
 /// Dessine une case et renvoie sa réponse. `item` : `None` pour une case libre.
 fn cell(ui: &mut egui::Ui, number: u32, item: Option<&Item>, armed: bool) -> egui::Response {
     let enabled = item.is_some() || armed;
-    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let sense = match (item.is_some(), armed) {
+        (true, false) => egui::Sense::click_and_drag(),
+        _ if enabled => egui::Sense::click(),
+        _ => egui::Sense::hover(),
+    };
     let (rect, response) = ui.allocate_exact_size(CELL, sense);
     let painter = ui.painter_at(rect.expand(1.0));
     let hovered = response.hovered() && enabled;
@@ -573,10 +631,33 @@ fn grid(
     let rows = (last.div_ceil(columns) + FREE_ROWS).max(MIN_CELLS.div_ceil(columns));
     let cells = rows * columns;
     let mut action = None;
+    let pool = egui::Id::unique(id);
     egui::Grid::new(id).spacing([SPACING, SPACING]).show(ui, |ui| {
         for number in 1..=cells as u32 {
             let item = items.iter().find(|i| i.number == number);
             let mut response = cell(ui, number, item, armed);
+            if let Some(i) = item
+                && !armed
+            {
+                response.dnd_set_drag_payload(CellDrag { pool, number });
+                if response.dragged() {
+                    drag_ghost(ui, pool, &format!("{number} {}", i.name));
+                }
+            }
+            // Une case de ce pool glissée ici : contour, puis copie (Option/Alt) ou déplacement.
+            if let Some(drag) = response.dnd_hover_payload::<CellDrag>()
+                && drag.pool == pool
+                && drag.number != number
+            {
+                ui.painter().rect_stroke(response.rect, 8.0, Stroke::new(2.0, theme::SELECTION), egui::StrokeKind::Inside);
+            }
+            if let Some(drag) = response.dnd_release_payload::<CellDrag>()
+                && drag.pool == pool
+                && drag.number != number
+            {
+                let copy = ui.input(|i| i.modifiers.alt);
+                action = Some(if copy { CellAction::Copy(drag.number, number) } else { CellAction::Move(drag.number, number) });
+            }
             response = match item {
                 Some(i) => {
                     let coverage = i.coverage.label();
@@ -588,8 +669,10 @@ fn grid(
                     };
                     let sep = if coverage.is_empty() { "" } else { " · " };
                     response.on_hover_text(format!(
-                        "{} ({}){sep}{coverage}{playing}\nClic droit : renommer, supprimer",
-                        i.name, i.detail
+                        "{} ({}){sep}{coverage}{playing}\nGlisser : déplacer ({}-glisser : copier) · clic droit : renommer, supprimer",
+                        i.name,
+                        i.detail,
+                        theme::ALT
                     ))
                 }
                 None => response.on_hover_text("Case libre : Store, puis clic"),

@@ -203,7 +203,14 @@ pas bouger en pleine lumière.
 
 En bas : le **nom**, une **couleur** de repère (bande et fond teinté sur la carte, sur la
 télécommande et sur les pads du MiniLab 3), **Jouer une autre séquence**, **Lancer une
-macro** (l'executor devient une touche de macro) et **Vider l'executor**.
+macro** (l'executor devient une touche de macro), **Vers l'executor** (copier ou déplacer
+vers une autre place : `6`, ou `2.6` sur une autre page) et **Vider l'executor**.
+
+**Déplacer un executor** : glisser son numéro sur une autre carte. Sur une place prise, les
+deux s'échangent. Option-glisser (Alt sous Windows) le copie, avec une copie de sa séquence
+qu'on modifie ensuite séparément. En commande : `Move Executor 3 At 6`,
+`Copy Executor 3 At 2.6`. L'executor emporte sa séquence, ses options, sa macro et ses
+réactions au son. Un executor qui joue ne change pas de place : **Off** d'abord.
 
 ### Chenillards
 
@@ -343,5 +350,8 @@ Une **macro** est une suite de commandes, une par ligne, lancée d'un clic.
 - **Écrire les lignes** : clic droit sur la case, **Modifier les lignes**. Chaque ligne est
   vérifiée pendant la saisie ; les fautes sont signalées en rouge.
 - `Wait 2` (dans une macro seulement) attend 2 secondes avant la ligne suivante.
+- **Déplacer, copier** : glisser la case, Option-glisser, ou **Vers la case** au clic droit ;
+  `Move Macro 3 At 5`, `Copy Macro 3 At 5`. Les executors qui la lancent suivent. Une ligne
+  qui appelle `Macro 3` n'est pas réécrite.
 - **Lancer** : un clic sur la case, `Macro 3`, ou un executor réglé sur **Lancer une
   macro**. Un clic pendant qu'elle tourne l'arrête.

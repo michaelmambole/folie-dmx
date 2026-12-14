@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Color32, RichText};
+use folie_control::command::{ExecutorRef, Slot};
 use folie_control::{CommandError, Console, Outcome};
 use folie_engine::{ExecutorStatus, Snapshot};
 use folie_fixture::FeatureGroup;
@@ -180,7 +181,7 @@ fn card<R>(
     selected: bool,
     tag: Option<[u8; 3]>,
     add: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
+) -> (R, egui::Response) {
     let (fill, stroke) = match state {
         State::Empty => (theme::BG, egui::Stroke::new(1.0, theme::SURFACE_2)),
         State::Off => (theme::SURFACE_1, egui::Stroke::new(1.0, theme::LINE)),
@@ -220,7 +221,71 @@ fn card<R>(
         let corners = egui::CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 };
         ui.painter().rect_filled(band, corners, Color32::from_rgb(r, g, b));
     }
-    frame.inner
+    (frame.inner, frame.response)
+}
+
+/// Executor qu'on glisse par son numéro.
+#[derive(Clone, Copy)]
+struct ExecutorDrag(u32);
+
+/// Désigne un numéro d'executor sans ambiguïté de page.
+fn executor_ref(executor: u32) -> ExecutorRef {
+    let (page, slot) = executor_place(executor);
+    ExecutorRef { page: Some(page), slot }
+}
+
+/// Un executor glissé sur cette carte : contour, puis déplacement (ou copie avec Option/Alt).
+fn executor_drop(ui: &egui::Ui, console: &mut Console, card: &egui::Response, executor: u32) -> Action {
+    if let Some(drag) = card.dnd_hover_payload::<ExecutorDrag>()
+        && drag.0 != executor
+    {
+        ui.painter().rect_stroke(card.rect, 8.0, egui::Stroke::new(2.0, theme::SELECTION), egui::StrokeKind::Inside);
+    }
+    let drag = card.dnd_release_payload::<ExecutorDrag>().filter(|d| d.0 != executor)?;
+    let (from, to) = (Slot::Executor(executor_ref(drag.0)), Slot::Executor(executor_ref(executor)));
+    Some(if ui.input(|i| i.modifiers.alt) { console.copy_slot(from, to) } else { console.move_slot(from, to) })
+}
+
+/// « Vers l'executor » : copier ou déplacer vers une autre place (`5` sur la page en cours, `2.5`).
+fn copy_move_executor(ui: &mut egui::Ui, console: &mut Console, executor: u32) -> Action {
+    let mut action = None;
+    let id = egui::Id::unique(("executor-copy-to", executor));
+    let mut to = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        let label = ui.label("Vers l'executor");
+        let edit = egui::TextEdit::singleline(&mut to).hint_text("5").font(egui::TextStyle::Monospace).desired_width(50.0);
+        ui.add(edit).labelled_by(label.id).on_hover_text("Place sur la page en cours (5), ou page.place (2.5)");
+        let target = parse_executor(&to);
+        let copy = ui.add_enabled(target.is_some(), egui::Button::new("Copier")).on_hover_text("Vers une place libre, avec une copie de la séquence");
+        let moved = ui.add_enabled(target.is_some(), egui::Button::new("Déplacer")).on_hover_text("Si la place est prise, les deux s'échangent");
+        if let Some(target) = target {
+            let from = Slot::Executor(executor_ref(executor));
+            if copy.clicked() {
+                action = Some(console.copy_slot(from, Slot::Executor(target)));
+            }
+            if moved.clicked() {
+                action = Some(console.move_slot(from, Slot::Executor(target)));
+            }
+        }
+    });
+    if action.is_some() {
+        ui.data_mut(|d| d.remove::<String>(id));
+        ui.close();
+    } else {
+        ui.data_mut(|d| d.insert_temp(id, to));
+    }
+    action
+}
+
+/// `5` ou `2.5`.
+fn parse_executor(text: &str) -> Option<ExecutorRef> {
+    let text = text.trim().replace(',', ".");
+    let (page, slot) = match text.split_once('.') {
+        Some((page, slot)) => (Some(page.parse::<u32>().ok().filter(|p| (1..=MAX_PAGE).contains(p))?), slot),
+        None => (None, text.as_str()),
+    };
+    let slot = slot.parse::<u32>().ok().filter(|s| (1..=SLOTS_PER_PAGE).contains(s))?;
+    Some(ExecutorRef { page, slot })
 }
 
 fn cue_label(number: &CueNumber, name: &str) -> String {
@@ -394,6 +459,9 @@ fn executor_menu(ui: &mut egui::Ui, console: &mut Console, executor: u32) -> Act
                     action = Some(console.set_executor_macro(executor, None));
                     ui.close();
                 }
+                if let Some(a) = copy_move_executor(ui, console, executor) {
+                    action = Some(a);
+                }
             }
             None => {
                 ui.label("Executor vide");
@@ -457,6 +525,9 @@ fn executor_menu(ui: &mut egui::Ui, console: &mut Console, executor: u32) -> Act
             }
         }
     });
+    if let Some(a) = copy_move_executor(ui, console, executor) {
+        action = Some(a);
+    }
     ui.separator();
     if ui.button("Vider l'executor").clicked() {
         action = Some(console.clear_executor(executor));
@@ -703,9 +774,19 @@ fn executor_header(
         } else {
             title
         };
-        let response = ui.selectable_label(selected, title).on_hover_text("Sélectionner (clic) · réglages (clic droit)");
+        let response = ui
+            .selectable_label(selected, title)
+            .on_hover_text(format!("Sélectionner (clic) · réglages (clic droit) · glisser : déplacer ({}-glisser : copier)", theme::ALT));
         if response.clicked() {
             action = Some(Ok(console.select_executor(executor)));
+        }
+        if !empty {
+            let handle = response.interact(egui::Sense::click_and_drag());
+            handle.dnd_set_drag_payload(ExecutorDrag(executor));
+            if handle.dragged() {
+                let name = info.as_ref().map(|i| i.1.clone()).or_else(|| launched.as_ref().map(|l| l.1.clone())).unwrap_or_default();
+                crate::pools::drag_ghost(ui, egui::Id::unique("executor-drag"), &format!("Executor {} {name}", executor_label(executor)));
+            }
         }
         // Le menu reste ouvert pendant qu'on coche les options ; un clic à côté le ferme.
         egui::Popup::context_menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -1597,7 +1678,7 @@ pub fn executors_window(
         }
         ui.separator();
         keep(page_selector(ui, console));
-        let hint = if *store_armed { "Choisissez l'executor où enregistrer" } else { "Clic droit sur un numéro : mode, options, fixer, nom" };
+        let hint = if *store_armed { "Choisissez l'executor où enregistrer" } else { "Clic droit sur un numéro : mode, options, nom · glisser un numéro : déplacer" };
         ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(theme::MUTED)).truncate());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| keep(main_go(ui, console, true)));
     });
@@ -1640,7 +1721,7 @@ pub fn executors_window(
                 covered = extras.len();
                 let span = 1.0 + extras.len() as f32;
                 let width = inner * span + (CARD_CHROME + GAP) * (span - 1.0);
-                card(ui, width, state, fixed, selected, tag, |ui| {
+                let (_, response) = card(ui, width, state, fixed, selected, tag, |ui| {
                     keep(executor_header(ui, console, executor, status, width));
                     if *store_armed {
                         keep(store_here(ui, console, executor, store_armed, inner));
@@ -1698,6 +1779,7 @@ pub fn executors_window(
                     }
                     keep(mode_buttons(ui, console, executor, held, width));
                 });
+                keep(executor_drop(ui, console, &response, executor));
             }
         });
         ui.add_space(8.0);
@@ -1712,7 +1794,7 @@ pub fn executors_window(
                 let fixed = console.executor(executor).is_some_and(|(x, _)| x.options.fixed);
                 let selected = console.selected_executor() == executor;
                 let tag = console.executor(executor).and_then(|(x, _)| x.options.color);
-                card(ui, inner, state, fixed, selected, tag, |ui| {
+                let (_, response) = card(ui, inner, state, fixed, selected, tag, |ui| {
                     keep(executor_header(ui, console, executor, status, inner));
                     if *store_armed {
                         keep(store_here(ui, console, executor, store_armed, inner));
@@ -1724,6 +1806,7 @@ pub fn executors_window(
                         keep(mode_buttons(ui, console, executor, held, inner));
                     }
                 });
+                keep(executor_drop(ui, console, &response, executor));
             }
         });
     });
