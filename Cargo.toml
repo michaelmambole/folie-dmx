@@ -16,6 +16,7 @@ folie-fixture = { path = "crates/folie-fixture" }
 folie-show = { path = "crates/folie-show" }
 folie-remote = { path = "crates/folie-remote" }
 folie-audio = { path = "crates/folie-audio" }
+folie-video = { path = "crates/folie-video" }
 serialport = { version = "4.7", default-features = false }
 # libusb compilée en statique : rien à installer, rien de plus à signer.
 rusb = { version = "0.9", features = ["vendored"] }

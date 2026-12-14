@@ -1,0 +1,15 @@
+[package]
+name = "folie-video"
+description = "Vidéo : clips décodés par FFmpeg, calés sur une horloge, pour la sortie plein écran"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+crossbeam-channel.workspace = true
+serde_json.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
