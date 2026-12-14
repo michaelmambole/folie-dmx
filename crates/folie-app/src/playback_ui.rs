@@ -1421,6 +1421,9 @@ pub fn cues_window(ui: &mut egui::Ui, console: &mut Console, snapshot: &Snapshot
                     let count = sequence.cues.len();
                     let follows = sequence.follows_sound;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.checkbox(&mut console.cue_only, "Cue only").on_hover_text(
+                            "Coché : Store Cue et Update ne changent pas les cues suivantes (elles gardent ce qu'elles voyaient)",
+                        );
                         let text = format!("{count} cue{}", if count > 1 { "s" } else { "" });
                         ui.label(RichText::new(text).size(12.0).color(theme::MUTED));
                         // Temps suivi par les cues à temps TC : timecode MIDI ou lecture d'un son.

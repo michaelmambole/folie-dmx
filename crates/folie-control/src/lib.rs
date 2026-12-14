@@ -269,6 +269,8 @@ pub struct Console {
     macro_runs: Vec<macros::MacroRun>,
     /// Pendant la lecture des macros : une macro lancée par une ligne attend l'image suivante.
     macro_ticking: bool,
+    /// « Cue only » coché : Store Cue et Update protègent toujours les cues qui suivent.
+    pub cue_only: bool,
     /// Ligne `Dmx` en attente d'une seconde validation (beaucoup de canaux d'un coup).
     dmx_pending: Option<String>,
     /// Lignes jouées par une cue ou un marqueur de son : pas de seconde validation.
@@ -313,6 +315,7 @@ impl Console {
             master_taps: Default::default(),
             macro_runs: Vec::new(),
             macro_ticking: false,
+            cue_only: false,
             dmx_pending: None,
             unattended: false,
             cues_seen: HashMap::new(),
@@ -867,7 +870,9 @@ impl Console {
             Command::Store { object: Object::Preset(family, number), name, .. } => {
                 self.store_preset(family, number, name)
             }
-            Command::Store { object: Object::Cue(number), name, fade } => self.store_cue(number, fade, name),
+            Command::Store { object: Object::Cue(number), name, fade, cue_only } => {
+                self.store_cue_with(number, fade, name, cue_only || self.cue_only)
+            }
             Command::Merge { object, only_existing } => self.merge(object, only_existing),
             Command::Filter { selection, filters } => self.filter_selection(selection, &filters),
             Command::AtPreset { selection, family, number, fade, delay } => self.at_preset(selection, family, number, fade, delay),
@@ -948,7 +953,9 @@ impl Console {
                 let only = (!self.selection.is_empty()).then(|| self.selection.clone());
                 self.load_cue(executor, cue, tracking, only.as_deref())
             }
-            Command::Update { executor, cue } => self.update_cue(executor.map(|x| self.resolve_executor(x)), cue),
+            Command::Update { executor, cue, cue_only } => {
+                self.update_cue_with(executor.map(|x| self.resolve_executor(x)), cue, cue_only || self.cue_only)
+            }
             Command::SetTempo(bpm) => Ok(self.set_tempo(bpm)),
             Command::Clear => {
                 if self.selection.is_empty() {

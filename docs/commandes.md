@@ -226,6 +226,21 @@ perdre : le nom reste, et les cues qui jouent le preset suivent. Comme pour Stor
 valeurs prises sont celles de la sélection, ou de tout le programmer sans sélection. Un preset
 en éventail se refait avec `Store Preset 4.1 Fan`.
 
+### Cue only : ne pas toucher aux cues suivantes
+
+Une cue ne mémorise que ce qui change : une valeur enregistrée dans la cue 5 continue dans
+les cues 6, 7… jusqu'à la première qui change le même paramètre (tracking). Avec `CueOnly`,
+le changement reste dans la cue : la cue suivante reçoit en dur ce qu'elle voyait avant.
+
+| Commande | Effet |
+|---|---|
+| `Store Cue 5 CueOnly` | enregistre dans la cue 5 sans changer les cues suivantes |
+| `Update CueOnly` | met à jour la cue chargée de même ; `Update Cue 5 CueOnly` aussi |
+
+La case **Cue only** de la fenêtre Cues fait de même pour tous les Store Cue et Update,
+tant qu'elle est cochée. La ligne de commande dit combien de valeurs ont été écrites dans la
+cue suivante. `Oops` annule le tout.
+
 Une cue qui existe déjà est complétée, pas remplacée. Un executor sans séquence en reçoit
 une nouvelle. Dans Store, `Fade` ne vaut que pour les cues. Avec un programmer vide, `Store Cue 5`
 crée une cue vide : elle ne porte qu'une commande « Au départ » (clic droit sur la cue),
@@ -535,7 +550,7 @@ les autres partent en Art-Net.
 
 Les autres mots s'abrègent par leur début, tant qu'un seul mot commence ainsi :
 `stor`, `lab`, `mac`, `up`, `prog`. Un début ambigu est refusé avec la liste des possibilités :
-`c` peut être Clear, ClearAll, Copy ou Cue.
+`c` peut être Clear, ClearAll, Copy, Cue ou CueOnly (`cu` reste Cue).
 
 ## Raccourcis clavier
 

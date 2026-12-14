@@ -21,7 +21,7 @@ use folie_show::{Cue, CueNumber, CueValue, Sequence};
 
 use crate::{CommandError, Console, Outcome, invalid};
 
-type Values = BTreeMap<(FixtureId, String), CueValue>;
+pub(crate) type Values = BTreeMap<(FixtureId, String), CueValue>;
 
 /// Ce que tient la séquence jusqu'à `upto` (relâchés retirés).
 fn held(cues: &BTreeMap<CueNumber, Cue>, upto: Bound<CueNumber>) -> Values {
@@ -62,6 +62,27 @@ fn keep_next(cues: &mut BTreeMap<CueNumber, Cue>, after: CueNumber, seen: &Value
     }
     next.values.retain(|_, p| !p.is_empty());
     written
+}
+
+/// Ce que voit la cue `number` (son état suivi), à garder pour la protection « cue only ».
+pub(crate) fn look_at(cues: &BTreeMap<CueNumber, Cue>, number: CueNumber) -> Values {
+    held(cues, Bound::Included(number))
+}
+
+/// « Cue only » : la cue `number` vient de changer ; la suivante reçoit en dur ce qu'elle
+/// voyait avant (`before`, pris par [`look_at`]), pour que la suite ne bouge pas.
+pub(crate) fn protect_following(cues: &mut BTreeMap<CueNumber, Cue>, number: CueNumber, before: &Values) -> usize {
+    let now = held(cues, Bound::Included(number));
+    keep_next(cues, number, before, &now)
+}
+
+/// Message : combien de valeurs ont protégé la suite.
+pub(crate) fn protected_message(written: usize) -> String {
+    match written {
+        0 => " ; cue only : rien ne changeait pour les cues suivantes".into(),
+        1 => " ; cue only : 1 valeur écrite dans la cue suivante pour qu'elle ne change pas".into(),
+        n => format!(" ; cue only : {n} valeurs écrites dans la cue suivante pour qu'elle ne change pas"),
+    }
 }
 
 /// Pose à `to` une cue qui a l'aspect `look`, faite d'après `model` (nom, temps, effets…).
@@ -154,6 +175,47 @@ mod tests {
 
     fn n(text: &str) -> CueNumber {
         text.parse().unwrap()
+    }
+
+    /// Store Cue et Update en « cue only » : la cue suivante garde son aspect ; sans, le
+    /// changement continue dans la suite.
+    #[test]
+    fn store_and_update_cue_only() {
+        let mut c = console();
+        for (cue, fixture) in [(1, 1), (2, 2), (3, 3)] {
+            run(&mut c, "ClearAll");
+            run(&mut c, &format!("Fixture {fixture} At 100"));
+            run(&mut c, &format!("Store Cue {cue}"));
+        }
+        let sequence = |c: &crate::Console| c.show.sequences.values().next().unwrap().clone();
+        let look = |c: &crate::Console, cue: &str| held(&sequence(c).cues, Bound::Included(n(cue)));
+        let dimmer = |c: &crate::Console, cue: &str, fixture: u32| look(c, cue).get(&(FixtureId(fixture), "Dimmer".to_string())).copied();
+        let full = Some(CueValue::Value(u16::MAX));
+
+        // Tracking : la fixture 1 à 50 dans la cue 2 le reste en 3.
+        run(&mut c, "ClearAll");
+        run(&mut c, "Fixture 1 At 50");
+        run(&mut c, "Store Cue 2");
+        assert_ne!(dimmer(&c, "3", 1), full);
+        run(&mut c, "Oops");
+
+        // Cue only : la cue 3 retrouve la fixture 1 à 100.
+        let message = run(&mut c, "Store Cue 2 CueOnly").message;
+        assert!(message.contains("1 valeur écrite dans la cue suivante"), "{message}");
+        assert_eq!(dimmer(&c, "3", 1), full);
+        assert_ne!(dimmer(&c, "2", 1), full);
+
+        // Update CueOnly, et la case cochée pour Update sans le mot.
+        run(&mut c, "ClearAll");
+        run(&mut c, "At Cue 2");
+        run(&mut c, "Fixture 4 At 30");
+        assert!(run(&mut c, "Update CueOnly").message.contains("cue only"));
+        assert_eq!(dimmer(&c, "3", 4), None, "la fixture 4 relâchée en 3, comme avant");
+        assert!(dimmer(&c, "2", 4).is_some());
+        c.cue_only = true;
+        run(&mut c, "ClearAll");
+        run(&mut c, "Fixture 2 At 40");
+        assert!(run(&mut c, "Store Cue 2").message.contains("cue only"));
     }
 
     /// Dimmer de chaque fixture tenu par chaque cue.

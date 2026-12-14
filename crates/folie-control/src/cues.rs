@@ -358,11 +358,18 @@ impl Console {
     /// Enregistre le programmer dans la séquence de l'executor sélectionné.
     /// Une cue existante est complétée (fusion) ; les valeurs venues d'un preset
     /// restent des références au preset.
-    pub fn store_cue(
+    /// Store Cue, en « cue only » si la case est cochée.
+    pub fn store_cue(&mut self, number: Option<CueNumber>, fade: Option<f32>, name: Option<String>) -> Result<Outcome, CommandError> {
+        self.store_cue_with(number, fade, name, self.cue_only)
+    }
+
+    /// `cue_only` : la cue suivante garde ce qu'elle voyait (Store Cue 5 CueOnly).
+    pub fn store_cue_with(
         &mut self,
         number: Option<CueNumber>,
         fade: Option<f32>,
         name: Option<String>,
+        cue_only: bool,
     ) -> Result<Outcome, CommandError> {
         // Programmer vide : une cue vide, pour ne porter qu'une commande « Au départ » ou un
         // temps (pas pour compléter une cue existante).
@@ -409,6 +416,7 @@ impl Console {
         if empty && merged {
             return invalid(format!("programmer vide : rien à ajouter à la cue {number}"));
         }
+        let before = crate::cue_copy::look_at(&sequence.cues, number);
         let cue = sequence.cues.entry(number).or_insert_with(|| Cue::new(String::new()));
         for (fixture, parameters) in values {
             cue.values.entry(fixture).or_default().extend(parameters);
@@ -425,11 +433,17 @@ impl Console {
         if !self.effects.is_empty() {
             cue.effects = Some(self.effects.clone());
         }
+        let cue_fade = cue.fade;
+        let protected = if cue_only {
+            crate::cue_copy::protected_message(crate::cue_copy::protect_following(&mut sequence.cues, number, &before))
+        } else {
+            String::new()
+        };
         let verb = if merged { "complétée" } else { "enregistrée" };
         let message = if empty {
             format!("Cue {number} vide enregistrée sur l'executor {executor} : donnez-lui une commande « Au départ »", executor = executor_label(executor))
         } else {
-            format!("Cue {number} {verb} sur l'executor {executor} (fondu {} s)", cue.fade, executor = executor_label(executor))
+            format!("Cue {number} {verb} sur l'executor {executor} (fondu {cue_fade} s){protected}", executor = executor_label(executor))
         };
         self.sync_playback();
         Ok(Outcome::changed(message))

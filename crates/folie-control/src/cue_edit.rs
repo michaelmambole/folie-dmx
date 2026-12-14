@@ -183,7 +183,13 @@ impl Console {
     /// `Update` : réécrit dans la cue les valeurs du programmer qui y changent quelque
     /// chose. Une valeur que la cue suit déjà telle quelle n'est pas écrite en dur : le
     /// tracking reste intact. Le programmer est gardé.
+    /// Update, en « cue only » si la case est cochée.
     pub fn update_cue(&mut self, executor: Option<u32>, number: Option<CueNumber>) -> Result<Outcome, CommandError> {
+        self.update_cue_with(executor, number, self.cue_only)
+    }
+
+    /// `cue_only` : la cue suivante garde ce qu'elle voyait (Update CueOnly).
+    pub fn update_cue_with(&mut self, executor: Option<u32>, number: Option<CueNumber>, cue_only: bool) -> Result<Outcome, CommandError> {
         let (executor, number) = match number {
             Some(number) => (executor.unwrap_or(self.selected_executor), number),
             None => self.update_target(executor)?,
@@ -261,12 +267,9 @@ impl Console {
             )));
         }
         let sequence_number = self.show.executors[&executor].sequence;
-        let cue = self
-            .show
-            .sequences
-            .get_mut(&sequence_number)
-            .and_then(|s| s.cues.get_mut(&number))
-            .expect("cue vérifiée plus haut");
+        let sequence = self.show.sequences.get_mut(&sequence_number).expect("séquence vérifiée plus haut");
+        let before = crate::cue_copy::look_at(&sequence.cues, number);
+        let cue = sequence.cues.get_mut(&number).expect("cue vérifiée plus haut");
         for (fixture, name, value) in writes {
             cue.values.entry(fixture).or_default().insert(name, value);
         }
@@ -276,6 +279,11 @@ impl Console {
         if let Some(effects) = effects {
             cue.effects = Some(effects);
         }
+        let protected = if cue_only {
+            crate::cue_copy::protected_message(crate::cue_copy::protect_following(&mut sequence.cues, number, &before))
+        } else {
+            String::new()
+        };
         self.sync_playback();
 
         let mut parts = Vec::new();
@@ -294,7 +302,7 @@ impl Console {
         if timed > 0 {
             parts.push(format!("{} écrit{}", plural(timed, "temps"), if timed > 1 { "s" } else { "" }));
         }
-        Ok(Outcome::changed(format!("Cue {number} de l'executor {label} mise à jour : {}", parts.join(", "))))
+        Ok(Outcome::changed(format!("Cue {number} de l'executor {label} mise à jour : {}{protected}", parts.join(", "))))
     }
 }
 

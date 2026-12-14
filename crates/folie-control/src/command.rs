@@ -18,6 +18,7 @@
 //! Sound 3   Sound 3 Off   Sound 3 Off Fade 2   Sound Off
 //! Cue 3 Follow   Cue 3 Wait 2   Cue 3 Go
 //! GrandMaster At 80   GrandMaster At + 10
+//! Store Cue 5 CueOnly   Update CueOnly   Update Cue 5 CueOnly
 //! Copy Cue 3 At 5   Move Cue 3 At 2.5   Copy Cue 3 At 5 Tracking
 //! Copy Group 3 At 7   Move Preset 4.1 At 5   Copy Macro 2 At 9   Move Executor 3 At 2.5
 //! Update Preset 4.1   Store Preset 4.1 Merge   Store Group 3 Merge
@@ -103,6 +104,7 @@ pub enum Keyword {
     Merge,
     IfOutput,
     IfProg,
+    CueOnly,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
@@ -111,7 +113,7 @@ pub enum Keyword {
 /// Pause et Park ; « de » et « del » restent Delete malgré Delay ; « fa » reste Fade malgré
 /// Fan, « w » Wait malgré Wings ; « st » reste Store malgré Step, « tr » Tracking malgré
 /// Transition.
-pub(crate) const ALIASES: [(&str, Keyword); 20] = [
+pub(crate) const ALIASES: [(&str, Keyword); 21] = [
     ("m", Keyword::Macro),
     ("g", Keyword::Group),
     ("gr", Keyword::Group),
@@ -132,9 +134,10 @@ pub(crate) const ALIASES: [(&str, Keyword); 20] = [
     ("tr", Keyword::Tracking),
     ("ifo", Keyword::IfOutput),
     ("ifp", Keyword::IfProg),
+    ("cu", Keyword::Cue),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 59] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 60] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -194,6 +197,7 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 59] = [
     ("merge", Keyword::Merge),
     ("ifoutput", Keyword::IfOutput),
     ("ifprog", Keyword::IfProg),
+    ("cueonly", Keyword::CueOnly),
 ];
 
 impl Keyword {
@@ -258,6 +262,7 @@ impl Keyword {
             Self::Merge => "Merge",
             Self::IfOutput => "IfOutput",
             Self::IfProg => "IfProg",
+            Self::CueOnly => "CueOnly",
         }
     }
 
@@ -498,7 +503,8 @@ pub enum Command {
     /// ceux de la valeur tapée sur la ligne, sinon tous ceux de la sélection.
     Select { selection: Option<Selection>, attribute: Option<String>, value: Option<Value>, fade: Option<Time>, delay: Option<Time> },
     ApplyPreset(FeatureGroup, u32),
-    Store { object: Object, name: Option<String>, fade: Option<f32> },
+    /// `cue_only` (`Store Cue 5 CueOnly`) : la cue suivante garde ce qu'elle voyait.
+    Store { object: Object, name: Option<String>, fade: Option<f32>, cue_only: bool },
     /// `Store Group 3 Merge` : la sélection s'ajoute au groupe. `Store Preset 4.1 Merge` : les
     /// valeurs du programmer s'ajoutent au preset ou y remplacent les leurs.
     /// `Update Preset 4.1` (`only_existing`) : seules les valeurs déjà dans le preset changent.
@@ -558,7 +564,7 @@ pub enum Command {
     LoadCue { selection: Option<Selection>, executor: Option<ExecutorRef>, cue: CueNumber, tracking: bool },
     /// `Update` : le programmer réécrit la cue chargée (sinon la cue en cours) ;
     /// `Update Cue 5`, `Update Executor 3 Cue 5` la désignent.
-    Update { executor: Option<ExecutorRef>, cue: Option<CueNumber> },
+    Update { executor: Option<ExecutorRef>, cue: Option<CueNumber>, cue_only: bool },
     /// `Cue 3 Follow`, `Cue 3 Wait 2`, `Cue 3 Go` : départ de la cue après la précédente.
     Trigger(CueNumber, CueTrigger),
     /// `GrandMaster At 80`, `GrandMaster At + 10` : le fader général d'intensité.
@@ -1125,9 +1131,11 @@ impl Parser {
                 self.position += 1;
                 let object = self.object()?;
                 // Nom et temps de fondu facultatifs, dans n'importe quel ordre.
-                let (mut name, mut fade, mut fan, mut merge) = (None, None, false, false);
+                let (mut name, mut fade, mut fan, mut merge, mut cue_only) = (None, None, false, false, false);
                 loop {
-                    if self.eat(Keyword::Fan) {
+                    if self.eat(Keyword::CueOnly) {
+                        cue_only = true;
+                    } else if self.eat(Keyword::Fan) {
                         fan = true;
                     } else if self.eat(Keyword::Merge) {
                         merge = true;
@@ -1142,6 +1150,9 @@ impl Parser {
                 if fade.is_some() && !matches!(object, Object::Cue(_)) {
                     return Err(SyntaxError("Fade ne s'applique qu'aux cues".into()));
                 }
+                if cue_only && !matches!(object, Object::Cue(_)) {
+                    return Err(SyntaxError("CueOnly ne s'applique qu'aux cues".into()));
+                }
                 if merge {
                     if fan || name.is_some() {
                         return Err(SyntaxError("Merge ne se combine ni avec Fan ni avec un nom".into()));
@@ -1154,7 +1165,7 @@ impl Parser {
                 match (fan, object) {
                     (true, Object::Preset(family, number)) => Command::StoreFan { family, number, name },
                     (true, _) => return Err(SyntaxError("Fan ne s'enregistre que dans un preset".into())),
-                    (false, object) => Command::Store { object, name, fade },
+                    (false, object) => Command::Store { object, name, fade, cue_only },
                 }
             }
             Some(Token::Keyword(Keyword::Off)) if self.tokens.get(self.position + 1) == Some(&Token::Keyword(Keyword::All)) => {
@@ -1417,7 +1428,8 @@ impl Parser {
                 self.position += 1;
                 let executor = self.optional_executor()?;
                 let cue = if self.eat(Keyword::Cue) { Some(self.cue_number()?) } else { None };
-                Command::Update { executor, cue }
+                let cue_only = self.eat(Keyword::CueOnly);
+                Command::Update { executor, cue, cue_only }
             }
             Some(Token::Keyword(Keyword::Fix)) => {
                 self.position += 1;
@@ -1682,7 +1694,7 @@ mod tests {
         assert_eq!(parse("Preset 4.1"), Ok(Command::ApplyPreset(FeatureGroup::Color, 1)));
         assert_eq!(
             parse(r#"st g 3 "Cour""#),
-            Ok(Command::Store { object: Object::Group(3), name: Some("Cour".into()), fade: None })
+            Ok(Command::Store { object: Object::Group(3), name: Some("Cour".into()), fade: None, cue_only: false })
         );
         assert_eq!(
             parse(r#"Label Preset 2.5 "Face""#),
@@ -1709,9 +1721,9 @@ mod tests {
         assert!(parse("Exec 4 Fader 2").is_err());
         assert_eq!(
             parse(r#"Store Cue 3 Fade 4 "Entrée""#),
-            Ok(Command::Store { object: Object::Cue(Some(cue("3"))), name: Some("Entrée".into()), fade: Some(4.0) })
+            Ok(Command::Store { object: Object::Cue(Some(cue("3"))), name: Some("Entrée".into()), fade: Some(4.0), cue_only: false })
         );
-        assert_eq!(parse("st cu"), Ok(Command::Store { object: Object::Cue(None), name: None, fade: None }));
+        assert_eq!(parse("st cu"), Ok(Command::Store { object: Object::Cue(None), name: None, fade: None, cue_only: false }));
         assert_eq!(parse("Delete Cue 1.5"), Ok(Command::Delete(Object::Cue(Some(cue("1.5"))))));
         assert!(parse("Delete Cue").is_err());
         assert!(parse("Store Group 1 Fade 3").is_err());
@@ -1734,7 +1746,7 @@ mod tests {
         assert!(matches!(parse("Fixture 1 Thru 3 At Cue 2"), Ok(Command::LoadCue { selection: Some(_), .. })));
         assert!(parse("At Executor 3").is_err());
         assert!(parse("At Cue 2 Fade 3").is_err());
-        assert_eq!(parse("Update"), Ok(Command::Update { executor: None, cue: None }));
+        assert_eq!(parse("Update"), Ok(Command::Update { executor: None, cue: None, cue_only: false }));
         let preset = Object::Preset(FeatureGroup::Color, 1);
         assert_eq!(parse("Update Preset 4.1"), Ok(Command::Merge { object: preset, only_existing: true }));
         assert_eq!(parse("Update Preset 4.1 Merge"), Ok(Command::Merge { object: preset, only_existing: false }));
@@ -1742,6 +1754,12 @@ mod tests {
         assert_eq!(parse("Store Group 3 Merge"), Ok(Command::Merge { object: Object::Group(3), only_existing: false }));
         assert_eq!(parse("Update Group 3"), Ok(Command::Merge { object: Object::Group(3), only_existing: false }));
         assert!(parse("Store Cue 3 Merge").is_err());
+        assert_eq!(
+            parse("Store Cue 3 CueOnly"),
+            Ok(Command::Store { object: Object::Cue(Some(cue("3"))), name: None, fade: None, cue_only: true })
+        );
+        assert_eq!(parse("Update Cue 5 CueOnly"), Ok(Command::Update { executor: None, cue: Some(cue("5")), cue_only: true }));
+        assert!(parse("Store Group 3 CueOnly").is_err());
         assert_eq!(parse("IfOutput"), Ok(Command::Filter { selection: None, filters: vec![Filter::Output(OutputFilter::On)] }));
         assert_eq!(
             parse("ifo at 50 thru 75 ifp attribute \"Pan\""),
@@ -1761,8 +1779,8 @@ mod tests {
         ));
         assert!(matches!(parse("At Fixture 7"), Ok(Command::AtFixture { selection: None, attribute: None, .. })));
         assert!(matches!(parse("Fixture 2 Attribute \"Pan\" At Fixture 7"), Ok(Command::AtFixture { attribute: Some(_), .. })));
-        assert_eq!(parse("up cue 5"), Ok(Command::Update { executor: None, cue: Some(cue("5")) }));
-        assert_eq!(parse("Update Executor 4 Cue 2"), Ok(Command::Update { executor: Some(here(4)), cue: Some(cue("2")) }));
+        assert_eq!(parse("up cue 5"), Ok(Command::Update { executor: None, cue: Some(cue("5")), cue_only: false }));
+        assert_eq!(parse("Update Executor 4 Cue 2"), Ok(Command::Update { executor: Some(here(4)), cue: Some(cue("2")), cue_only: false }));
         assert_eq!(parse("off all"), Ok(Command::OffAll));
         assert_eq!(parse("Tempo 128"), Ok(Command::SetTempo(128.0)));
         assert_eq!(parse("Speed 2 At 96.5"), Ok(Command::SpeedMaster(2, 96.5)));
@@ -1873,7 +1891,7 @@ mod tests {
         assert_eq!(parse("Wait 2.5"), Ok(Command::Wait(2.5)));
         assert_eq!(
             parse(r#"Store Macro 3 "Ballet""#),
-            Ok(Command::Store { object: Object::Macro(3), name: Some("Ballet".into()), fade: None })
+            Ok(Command::Store { object: Object::Macro(3), name: Some("Ballet".into()), fade: None, cue_only: false })
         );
         assert_eq!(parse(r#"Label Macro 3 "Noir""#), Ok(Command::Label { object: Object::Macro(3), name: "Noir".into() }));
         assert_eq!(parse("Delete Macro 3"), Ok(Command::Delete(Object::Macro(3))));

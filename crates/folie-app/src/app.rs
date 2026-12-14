@@ -3407,6 +3407,34 @@ mod tests {
         assert_ne!(executors[&8].sequence, executors[&6].sequence);
     }
 
+    /// La case « Cue only » de la fenêtre Cues : Store Cue protège la cue suivante.
+    #[test]
+    fn cue_only_checkbox_protects_the_next_cue() {
+        let mut workspace = test_workspace();
+        workspace.windows.retain(|w| w.kind == WindowKind::Patch);
+        workspace.windows.push(WindowState {
+            kind: WindowKind::Cues,
+            placement: Placement::at_size(egui::pos2(1520.0, 40.0), egui::vec2(700.0, 560.0)),
+            preset_family: None,
+        });
+        let mut harness = harness_with(Storage::disabled(), workspace, egui::vec2(2300.0, 1200.0));
+        patch_with_form(&mut harness, "Martin Rush MH 6 Wash", 2);
+        for (cue, line) in [(1, "Fixture 1 At 100"), (2, "Fixture 2 At 100")] {
+            command(&mut harness, "ClearAll");
+            command(&mut harness, line);
+            command(&mut harness, &format!("Store Cue {cue}"));
+        }
+        command(&mut harness, "ClearAll");
+        harness.get_by_label("Cue only").click();
+        harness.run_steps(2);
+        assert!(harness.state().console.cue_only);
+        command(&mut harness, "Fixture 1 At 50");
+        command(&mut harness, "Store Cue 1");
+        harness.get_by_label("Cue 1 complétée sur l'executor 1 (fondu 2 s) ; cue only : 1 valeur écrite dans la cue suivante pour qu'elle ne change pas");
+        let cue2 = &harness.state().console.show.sequences[&1].cues[&folie_show::CueNumber::whole(2)];
+        assert!(cue2.values.contains_key(&FixtureId(1)), "la cue 2 garde la fixture 1 à 100");
+    }
+
     /// Clic droit sur une cue : « Vers la cue », Copier puis Déplacer ; la cue suivante
     /// garde son aspect.
     #[test]

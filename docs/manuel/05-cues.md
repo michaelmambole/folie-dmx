@@ -247,6 +247,19 @@ qu'elle suit : elle ne dépendra plus des cues précédentes. Utile avant de ré
 cues, ou pour une cue de secours. `Unblock Cue 3` (**Débloquer**) fait l'inverse : il
 retire de la cue les valeurs identiques à celles qu'elle suivrait.
 
+### Cue only
+
+Par défaut, ce qu'on enregistre dans une cue continue dans les suivantes, jusqu'à la
+première qui change le même paramètre. Pour changer une cue au milieu d'une séquence sans
+toucher à la suite :
+
+- `Store Cue 5 CueOnly`, `Update CueOnly` (ou `Update Cue 5 CueOnly`) ;
+- ou la case **Cue only** en haut de la fenêtre Cues : tant qu'elle est cochée, tous les
+  Store Cue et Update se font ainsi. Elle se décoche quand Folie redémarre.
+
+La cue suivante reçoit alors en dur ce qu'elle voyait avant ; la ligne de commande dit
+combien de valeurs. `Oops` annule le tout.
+
 ## Retoucher une cue : At Cue et Update
 
 On charge la cue dans le programmer, on la modifie, puis `Update` la réécrit.
