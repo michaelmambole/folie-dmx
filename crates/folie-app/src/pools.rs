@@ -156,7 +156,7 @@ impl PoolsView {
                 }
             })
             .collect();
-        let action = grid(ui, "groups", &items, *store_armed, false)?;
+        let action = grid(ui, "groups", &items, *store_armed, PoolKind::Group)?;
         Some(match action {
             CellAction::Click(number) => {
                 let add = ui.input(|i| i.modifiers.command);
@@ -170,6 +170,8 @@ impl PoolsView {
             }
             CellAction::Rename(number, name) => console.label(Object::Group(number), name),
             CellAction::Delete(number) => console.delete(Object::Group(number)),
+            CellAction::Merge(number) => console.merge_group(number),
+            CellAction::Update(_) => return None,
             CellAction::Copy(a, b) => console.copy_slot(Slot::Group(a), Slot::Group(b)),
             CellAction::Move(a, b) => console.move_slot(Slot::Group(a), Slot::Group(b)),
             CellAction::Edit(_) => return None,
@@ -238,7 +240,7 @@ impl PoolsView {
                 }
             })
             .collect();
-        let action = grid(ui, ("presets", current), &items, *store_armed, false)?;
+        let action = grid(ui, ("presets", current), &items, *store_armed, PoolKind::Preset)?;
         Some(match action {
             CellAction::Click(number) => {
                 let result = if *store_armed && self.store_fan {
@@ -254,6 +256,8 @@ impl PoolsView {
             }
             CellAction::Rename(number, name) => console.label(Object::Preset(current, number), name),
             CellAction::Delete(number) => console.delete(Object::Preset(current, number)),
+            CellAction::Update(number) => console.merge_preset(current, number, true),
+            CellAction::Merge(number) => console.merge_preset(current, number, false),
             CellAction::Copy(a, b) => console.copy_slot(Slot::Preset(current, a), Slot::Preset(current, b)),
             CellAction::Move(a, b) => console.move_slot(Slot::Preset(current, a), Slot::Preset(current, b)),
             CellAction::Edit(_) => return None,
@@ -302,7 +306,7 @@ impl PoolsView {
                 }
             })
             .collect();
-        if let Some(action) = grid(ui, "macros", &items, *store_armed, true) {
+        if let Some(action) = grid(ui, "macros", &items, *store_armed, PoolKind::Macro) {
             result = Some(match action {
                 CellAction::Click(number) if *store_armed => {
                     *store_armed = false;
@@ -314,6 +318,7 @@ impl PoolsView {
                 CellAction::Click(number) => console.run_macro(number),
                 CellAction::Rename(number, name) => console.label_macro(number, name),
                 CellAction::Delete(number) => console.delete_macro(number),
+                CellAction::Update(_) | CellAction::Merge(_) => return result,
                 CellAction::Copy(a, b) => console.copy_slot(Slot::Macro(a), Slot::Macro(b)),
                 CellAction::Move(a, b) => console.move_slot(Slot::Macro(a), Slot::Macro(b)),
                 CellAction::Edit(number) => {
@@ -414,10 +419,22 @@ enum CellAction {
     Delete(u32),
     /// Modifier le contenu (les lignes d'une macro).
     Edit(u32),
+    /// `Update Preset` : seules les valeurs déjà dans le preset changent.
+    Update(u32),
+    /// `Store … Merge` : la sélection (groupe) ou le programmer (preset) s'y ajoute.
+    Merge(u32),
     /// Copier la case dans une autre (libre).
     Copy(u32, u32),
     /// Déplacer la case ; si l'autre est prise, les deux s'échangent.
     Move(u32, u32),
+}
+
+/// Sorte de pool : son menu propose des actions différentes.
+#[derive(Clone, Copy, PartialEq)]
+enum PoolKind {
+    Group,
+    Preset,
+    Macro,
 }
 
 /// Case qu'on glisse : de quel pool, et son numéro.
@@ -428,7 +445,7 @@ struct CellDrag {
 }
 
 /// Menu du clic droit d'une case occupée : renommer, supprimer.
-fn cell_menu(ui: &mut egui::Ui, id: egui::Id, number: u32, name: &str, editable: bool) -> Option<CellAction> {
+fn cell_menu(ui: &mut egui::Ui, id: egui::Id, number: u32, name: &str, kind: PoolKind) -> Option<CellAction> {
     theme::menu_fields(ui);
     let mut action = None;
     // Le texte en cours de saisie est gardé tant que le menu est ouvert.
@@ -463,8 +480,27 @@ fn cell_menu(ui: &mut egui::Ui, id: egui::Id, number: u32, name: &str, editable:
         }
     });
     ui.separator();
-    if editable && ui.button("Modifier les lignes").clicked() {
-        action = Some(CellAction::Edit(number));
+    match kind {
+        PoolKind::Macro => {
+            if ui.button("Modifier les lignes").clicked() {
+                action = Some(CellAction::Edit(number));
+            }
+        }
+        PoolKind::Group => {
+            if ui.button("Ajouter la sélection").on_hover_text(format!("Store Group {number} Merge")).clicked() {
+                action = Some(CellAction::Merge(number));
+            }
+        }
+        PoolKind::Preset => {
+            let update = ui.button("Mettre à jour").on_hover_text("Les valeurs du programmer remplacent celles du preset ; rien n'est ajouté");
+            if update.clicked() {
+                action = Some(CellAction::Update(number));
+            }
+            let merge = ui.button("Fusionner").on_hover_text("Les valeurs du programmer s'ajoutent au preset, ou y remplacent les siennes");
+            if merge.clicked() {
+                action = Some(CellAction::Merge(number));
+            }
+        }
     }
     if ui.button("Supprimer").on_hover_text(format!("Supprimer la case {number}")).clicked() {
         action = Some(CellAction::Delete(number));
@@ -623,7 +659,7 @@ fn grid(
     id: impl std::hash::Hash + std::fmt::Debug + Copy,
     items: &[Item],
     armed: bool,
-    editable: bool,
+    kind: PoolKind,
 ) -> Option<CellAction> {
     // Autant de colonnes que la largeur de la fenêtre le permet.
     let columns = (((ui.available_width() + SPACING) / (CELL.x + SPACING)) as usize).max(2);
@@ -683,7 +719,7 @@ fn grid(
             if let Some(i) = item {
                 let menu_id = egui::Id::unique(("pool-rename", id, number));
                 response.context_menu(|ui| {
-                    if let Some(a) = cell_menu(ui, menu_id, number, &i.name, editable) {
+                    if let Some(a) = cell_menu(ui, menu_id, number, &i.name, kind) {
                         action = Some(a);
                     }
                 });

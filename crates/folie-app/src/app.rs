@@ -3340,6 +3340,15 @@ mod tests {
         drag(&mut harness, cour, free, egui::Modifiers::ALT);
         assert_eq!(groups(&harness), [(1, "Cour".into()), (2, "Jardin".into()), (4, "Jardin".into())]);
 
+        // Clic droit sur « Cour » : la fixture 1 s'y ajoute.
+        command(&mut harness, "Fixture 1");
+        harness.get_by_label("1\nCour").click_secondary();
+        harness.run_steps(2);
+        harness.get_by_label("Ajouter la sélection").click();
+        settle(&mut harness);
+        assert_eq!(harness.state().console.show.groups[&1].targets.len(), 2);
+        command(&mut harness, "ClearAll");
+
         // Menu d'une macro : « Vers la case ».
         harness.get_by_label("1\nBallet").click_secondary();
         harness.run_steps(2);

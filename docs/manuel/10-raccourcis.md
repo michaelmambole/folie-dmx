@@ -72,7 +72,7 @@ fonctionnent sans Maj.
 | Option-clic, double-clic | Alt-clic, double-clic | fader GM | Grand Master à 100 % |
 | double-clic | double-clic | fader de la Sortie DMX | plein ou zéro |
 | clic droit | clic droit | fader de la Sortie DMX | relâcher |
-| clic droit | clic droit | groupe, preset, macro | renommer, supprimer, copier ou déplacer (modifier pour une macro) |
+| clic droit | clic droit | groupe, preset, macro | renommer, supprimer, copier ou déplacer ; ajouter la sélection (groupe), mettre à jour ou fusionner (preset), modifier (macro) |
 | glisser | glisser | groupe, preset, macro, numéro d'un executor | déplace (échange si la place est prise) |
 | Option-glisser | Alt-glisser | groupe, preset, macro, numéro d'un executor | copie |
 | clic droit | clic droit | numéro d'un executor | options |

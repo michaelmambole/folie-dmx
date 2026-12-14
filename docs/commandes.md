@@ -188,6 +188,14 @@ le highlight est allumé.
 | `Store Macro 3 "Ballet"` | crée la macro 3 (ses lignes s'écrivent dans la fenêtre Macros) |
 | `Label Group 3 "Jardin"` | renomme ; de même `Label Preset 4.1`, `Label Cue 3`, `Label Macro 3` |
 | `Delete Group 3` | supprime ; de même `Delete Preset 4.1`, `Delete Cue 3`, `Delete Macro 3` |
+| `Update Preset 4.1` | les valeurs du programmer remplacent celles du preset ; rien n'est ajouté |
+| `Store Preset 4.1 Merge` | les valeurs du programmer s'ajoutent au preset (ou y remplacent les siennes) |
+| `Store Group 3 Merge` | la sélection s'ajoute au groupe ; `Update Group 3` fait de même |
+
+`Store Group` et `Store Preset` remplacent tout. `Update` et `Merge` retouchent sans rien
+perdre : le nom reste, et les cues qui jouent le preset suivent. Comme pour Store Preset, les
+valeurs prises sont celles de la sélection, ou de tout le programmer sans sélection. Un preset
+en éventail se refait avec `Store Preset 4.1 Fan`.
 
 Une cue qui existe déjà est complétée, pas remplacée. Un executor sans séquence en reçoit
 une nouvelle. Dans Store, `Fade` ne vaut que pour les cues. Avec un programmer vide, `Store Cue 5`

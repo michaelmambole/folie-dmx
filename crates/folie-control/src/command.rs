@@ -20,6 +20,7 @@
 //! GrandMaster At 80   GrandMaster At + 10
 //! Copy Cue 3 At 5   Move Cue 3 At 2.5   Copy Cue 3 At 5 Tracking
 //! Copy Group 3 At 7   Move Preset 4.1 At 5   Copy Macro 2 At 9   Move Executor 3 At 2.5
+//! Update Preset 4.1   Store Preset 4.1 Merge   Store Group 3 Merge
 //! Oops   Highlight   Highlight Off   Next   Previous   All
 //! Pause   Pause Executor 3   Fixture 5 Park   Unpark   Unpark All   Speed 2 At 96
 //! Fixture 1 Thru 6 At 100 Delay 0 Thru 1   At 50 Fade 3   ProgTime   ProgTime 2   ProgTime Off
@@ -97,6 +98,7 @@ pub enum Keyword {
     Fader,
     Dmx,
     Universe,
+    Merge,
 }
 
 /// Abréviations d'usage qui l'emportent sur la règle du préfixe unique.
@@ -126,7 +128,7 @@ pub(crate) const ALIASES: [(&str, Keyword); 18] = [
     ("tr", Keyword::Tracking),
 ];
 
-pub(crate) const KEYWORDS: [(&str, Keyword); 56] = [
+pub(crate) const KEYWORDS: [(&str, Keyword); 57] = [
     ("fixture", Keyword::Fixture),
     ("group", Keyword::Group),
     ("preset", Keyword::Preset),
@@ -183,6 +185,7 @@ pub(crate) const KEYWORDS: [(&str, Keyword); 56] = [
     ("fader", Keyword::Fader),
     ("dmx", Keyword::Dmx),
     ("universe", Keyword::Universe),
+    ("merge", Keyword::Merge),
 ];
 
 impl Keyword {
@@ -244,6 +247,7 @@ impl Keyword {
             Self::Fader => "Fader",
             Self::Dmx => "Dmx",
             Self::Universe => "Universe",
+            Self::Merge => "Merge",
         }
     }
 
@@ -451,6 +455,10 @@ pub enum Command {
     Select { selection: Option<Selection>, attribute: Option<String>, value: Option<Value>, fade: Option<Time>, delay: Option<Time> },
     ApplyPreset(FeatureGroup, u32),
     Store { object: Object, name: Option<String>, fade: Option<f32> },
+    /// `Store Group 3 Merge` : la sélection s'ajoute au groupe. `Store Preset 4.1 Merge` : les
+    /// valeurs du programmer s'ajoutent au preset ou y remplacent les leurs.
+    /// `Update Preset 4.1` (`only_existing`) : seules les valeurs déjà dans le preset changent.
+    Merge { object: Object, only_existing: bool },
     Label { object: Object, name: String },
     Delete(Object),
     Clear,
@@ -1027,10 +1035,12 @@ impl Parser {
                 self.position += 1;
                 let object = self.object()?;
                 // Nom et temps de fondu facultatifs, dans n'importe quel ordre.
-                let (mut name, mut fade, mut fan) = (None, None, false);
+                let (mut name, mut fade, mut fan, mut merge) = (None, None, false, false);
                 loop {
                     if self.eat(Keyword::Fan) {
                         fan = true;
+                    } else if self.eat(Keyword::Merge) {
+                        merge = true;
                     } else if self.eat(Keyword::Fade) {
                         fade = Some(self.seconds()?);
                     } else if let Some(text) = self.text() {
@@ -1041,6 +1051,15 @@ impl Parser {
                 }
                 if fade.is_some() && !matches!(object, Object::Cue(_)) {
                     return Err(SyntaxError("Fade ne s'applique qu'aux cues".into()));
+                }
+                if merge {
+                    if fan || name.is_some() {
+                        return Err(SyntaxError("Merge ne se combine ni avec Fan ni avec un nom".into()));
+                    }
+                    return match object {
+                        Object::Group(_) | Object::Preset(..) => Ok(Command::Merge { object, only_existing: false }),
+                        _ => Err(SyntaxError("Merge s'applique aux groupes et aux presets (une cue est toujours complétée)".into())),
+                    };
                 }
                 match (fan, object) {
                     (true, Object::Preset(family, number)) => Command::StoreFan { family, number, name },
@@ -1295,6 +1314,14 @@ impl Parser {
                     return Err(SyntaxError("GrandMaster At <0 à 100> attendu".into()));
                 }
                 Command::GrandMaster(self.value()?)
+            }
+            Some(Token::Keyword(Keyword::Update))
+                if matches!(self.tokens.get(self.position + 1), Some(Token::Keyword(Keyword::Preset | Keyword::Group))) =>
+            {
+                self.position += 1;
+                let object = self.object()?;
+                let merge = self.eat(Keyword::Merge);
+                Command::Merge { object, only_existing: matches!(object, Object::Preset(..)) && !merge }
             }
             Some(Token::Keyword(Keyword::Update)) => {
                 self.position += 1;
@@ -1593,6 +1620,13 @@ mod tests {
         assert!(parse("At Executor 3").is_err());
         assert!(parse("At Cue 2 Fade 3").is_err());
         assert_eq!(parse("Update"), Ok(Command::Update { executor: None, cue: None }));
+        let preset = Object::Preset(FeatureGroup::Color, 1);
+        assert_eq!(parse("Update Preset 4.1"), Ok(Command::Merge { object: preset, only_existing: true }));
+        assert_eq!(parse("Update Preset 4.1 Merge"), Ok(Command::Merge { object: preset, only_existing: false }));
+        assert_eq!(parse("Store Preset 4.1 Merge"), Ok(Command::Merge { object: preset, only_existing: false }));
+        assert_eq!(parse("Store Group 3 Merge"), Ok(Command::Merge { object: Object::Group(3), only_existing: false }));
+        assert_eq!(parse("Update Group 3"), Ok(Command::Merge { object: Object::Group(3), only_existing: false }));
+        assert!(parse("Store Cue 3 Merge").is_err());
         assert_eq!(parse("up cue 5"), Ok(Command::Update { executor: None, cue: Some(cue("5")) }));
         assert_eq!(parse("Update Executor 4 Cue 2"), Ok(Command::Update { executor: Some(here(4)), cue: Some(cue("2")) }));
         assert_eq!(parse("off all"), Ok(Command::OffAll));

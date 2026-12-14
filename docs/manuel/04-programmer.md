@@ -226,6 +226,8 @@ trads de face, les lyres, les PAR du sol.
 - **Rappeler** : un clic sur la case, ou `Group 3`.
 - **Renommer, supprimer** : clic droit sur la case, ou `Label Group 3 "Jardin"`,
   `Delete Group 3`.
+- **Ajouter des fixtures** sans tout réenregistrer : sélectionnez-les, puis clic droit sur la
+  case, **Ajouter la sélection** ; ou `Store Group 3 Merge`.
 - **Déplacer, copier** : glisser la case sur une autre la déplace (sur une case prise, les
   deux s'échangent) ; Option-glisser (Alt sous Windows) la copie. Au clic droit, **Vers la
   case** fait de même avec un numéro. En commande : `Move Group 3 At 7`, `Copy Group 3 At 7`.
@@ -281,6 +283,14 @@ Un preset ne sert pas qu'aux fixtures avec lesquelles on l'a enregistré. Il vau
 La pastille de couverture de la case tient compte de ces fixtures. Une cue qui les
 utilise suit le preset comme les autres.
 - **Renommer, supprimer** : clic droit, ou `Label Preset 4.1 "…"`, `Delete Preset 4.1`.
+- **Retoucher** sans tout réenregistrer : réglez les valeurs dans le programmer, puis clic
+  droit sur la case.
+  - **Mettre à jour** (`Update Preset 4.1`) : seules les valeurs que le preset contient déjà
+    changent.
+  - **Fusionner** (`Store Preset 4.1 Merge`) : les autres valeurs du programmer s'y ajoutent
+    aussi.
+
+  Le nom reste, et les cues qui jouent le preset suivent.
 - **Déplacer, copier** : comme les groupes (glisser, Option-glisser, ou **Vers la case**),
   dans la même famille : `Move Preset 4.1 At 5`. Les cues et les effets qui jouent un preset
   déplacé suivent son nouveau numéro.

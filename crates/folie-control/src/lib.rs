@@ -21,6 +21,7 @@ pub mod next_cue;
 pub mod oops;
 pub mod osc_out;
 pub mod park;
+pub mod pool_update;
 pub mod sounds;
 pub use folie_show::spreading;
 pub mod timecode;
@@ -865,6 +866,7 @@ impl Console {
                 self.store_preset(family, number, name)
             }
             Command::Store { object: Object::Cue(number), name, fade } => self.store_cue(number, fade, name),
+            Command::Merge { object, only_existing } => self.merge(object, only_existing),
             Command::Store { object: Object::Macro(number), name, .. } => Ok(self.store_macro(number, name)),
             Command::Label { object: Object::Macro(number), name } => self.label_macro(number, name),
             Command::Delete(Object::Macro(number)) => self.delete_macro(number),
